@@ -1956,7 +1956,6 @@ def render_vis_03_ravi(df_global: pd.DataFrame | None):
     )
     enso_bg = {
         "El Niño Warming": PALETTE["coral_rose"],
-        "La Niña Cooling": PALETTE["lagoon_blue"],
         "Neutral": PALETTE["slate"],
     }
 
