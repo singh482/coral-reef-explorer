@@ -7,20 +7,18 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Coral Reef Explorer & Ocean Climate Lab", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(
+    page_title="Coral Reef Bleaching & Ecosystem Explorer",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 
 # ==============================================================================
-# CHANGE OR ADD YOUR DATA HERE
+# DATA CONFIGURATION (EMPIRICAL DATASETS ONLY — NO SYNTHETIC DATA)
 # ==============================================================================
-# 1. To REPLACE a dataset: swap the filename inside the list below.
-# 2. To ADD more data (e.g., new 2027 surveys): append your CSV filename to the list!
-#    Example: GLOBAL_DATA_FILES = ["global_bleaching_environmental.csv", "my_new_2027_reefs.csv"]
 GLOBAL_DATA_FILES = ["global_bleaching_environmental.csv", "coral.csv"]
-REGIONAL_DATA_FILES = ["coral_bleaching.csv"]
 CLIMATE_DATA_FILES = ["realistic_ocean_climate_dataset.csv"]
 
-# Optional: If your new CSV uses slightly different column names, map them here:
-# Format -> "your_csv_column_name": "standard_app_column_name"
 COLUMN_ALIASES = {
     "year": "Date_Year",
     "month": "Date_Month",
@@ -32,16 +30,23 @@ COLUMN_ALIASES = {
     "ph": "pH Level",
     "species": "Species Observed",
 }
-# ==============================================================================
 
 BASE_DIR = Path(__file__).resolve().parent
 
+
 def find_file(filename: str) -> Path | None:
-    for folder in [BASE_DIR, Path("."), Path("Users/Ravi/Documents/Visualising Data/project"), Path.home() / "Documents/Visualising Data/project"]:
+    search_dirs = [
+        BASE_DIR,
+        Path("."),
+        Path("Users/Ravi/Documents/Visualising Data/project"),
+        Path.home() / "Documents/Visualising Data/project",
+    ]
+    for folder in search_dirs:
         candidate = folder / filename
         if candidate.exists():
             return candidate
     return None
+
 
 @st.cache_data(show_spinner=False)
 def load_and_merge_csvs(file_list: list[str], numeric_cols: list[str]) -> pd.DataFrame | None:
@@ -50,7 +55,9 @@ def load_and_merge_csvs(file_list: list[str], numeric_cols: list[str]) -> pd.Dat
         path = find_file(fname)
         if path is not None:
             df = pd.read_csv(path, low_memory=False)
-            df = df.rename(columns={k: v for k, v in COLUMN_ALIASES.items() if k in df.columns and v not in df.columns})
+            df = df.rename(
+                columns={k: v for k, v in COLUMN_ALIASES.items() if k in df.columns and v not in df.columns}
+            )
             frames.append(df)
             if fname == "global_bleaching_environmental.csv" and len(file_list) == 2 and file_list[1] == "coral.csv":
                 break
@@ -62,27 +69,39 @@ def load_and_merge_csvs(file_list: list[str], numeric_cols: list[str]) -> pd.Dat
             merged[col] = pd.to_numeric(merged[col], errors="coerce")
     return merged
 
+
 @st.cache_data(show_spinner=False)
 def load_all_datasets():
     df_global = load_and_merge_csvs(
         GLOBAL_DATA_FILES,
-        ["Percent_Bleaching", "Depth_m", "SSTA", "SSTA_DHW", "Temperature_Mean", "Temperature_Maximum",
-         "Turbidity", "Windspeed", "Distance_to_Shore", "Cyclone_Frequency", "Latitude_Degrees",
-         "Longitude_Degrees", "Date_Year", "Date_Month"]
-    )
-    df_regional = load_and_merge_csvs(
-        REGIONAL_DATA_FILES,
-        ["Year", "Temperature_Celsius", "SSTA", "DHW_Stress", "Hotspot", "ONI_Index", "Chlorophyll_A_mg_m3",
-         "Bleaching_Percent", "Salinity", "Dissolved_O2", "pH", "Nitrate", "Distance_to_Shore_km", "NDVI", "Turbidity_NTU"]
+        [
+            "Percent_Bleaching",
+            "Depth_m",
+            "SSTA",
+            "SSTA_DHW",
+            "Temperature_Mean",
+            "Temperature_Maximum",
+            "Turbidity",
+            "Windspeed",
+            "Distance_to_Shore",
+            "Cyclone_Frequency",
+            "Latitude_Degrees",
+            "Longitude_Degrees",
+            "Date_Year",
+            "Date_Month",
+        ],
     )
     df_climate = load_and_merge_csvs(
         CLIMATE_DATA_FILES,
-        ["SST (°C)", "pH Level", "Species Observed"]
+        ["SST (°C)", "pH Level", "Species Observed", "Latitude", "Longitude"],
     )
     if df_climate is not None:
-        df_climate["Severity_Clean"] = df_climate["Bleaching Severity"].fillna("None")
-        df_climate["Heatwave_Num"] = df_climate["Marine Heatwave"].astype(int)
-    return df_global, df_regional, df_climate
+        df_climate["Severity_Clean"] = df_climate["Bleaching Severity"].fillna("None").astype(str)
+        sev_map = {"None": 0, "Low": 1, "Medium": 2, "Moderate": 2, "High": 3, "Severe": 4}
+        df_climate["Bleaching_Level_Num"] = df_climate["Severity_Clean"].map(sev_map).fillna(0).astype(int)
+        df_climate["Heatwave_Num"] = df_climate["Marine Heatwave"].astype(bool).astype(int)
+    return df_global, df_climate
+
 
 @st.cache_data(show_spinner=False)
 def get_global_timeline_data(df_in: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -90,344 +109,1170 @@ def get_global_timeline_data(df_in: pd.DataFrame | None) -> pd.DataFrame | None:
         return None
     valid = df_in.dropna(subset=["Date_Year", "Percent_Bleaching"]).copy()
     valid["Year"] = valid["Date_Year"].astype(int)
-    valid = valid[valid["Year"].between(1980, 2030)]
-    yearly = valid.groupby("Year").agg(
-        surveys=("Percent_Bleaching", "count"),
-        mean_bleaching=("Percent_Bleaching", "mean"),
-        pct_world_bleached=("Percent_Bleaching", lambda s: (s > 0).mean() * 100.0),
-        pct_severe=("Percent_Bleaching", lambda s: (s >= 30).mean() * 100.0),
-        mean_ssta=("SSTA", "mean"),
-        mean_dhw=("SSTA_DHW", "mean"),
-    ).reset_index()
+    valid = valid[valid["Year"].between(1980, 2020)]
+    yearly = (
+        valid.groupby("Year")
+        .agg(
+            surveys=("Percent_Bleaching", "count"),
+            mean_bleaching=("Percent_Bleaching", "mean"),
+            pct_world_bleached=("Percent_Bleaching", lambda s: (s > 0).mean() * 100.0),
+            pct_severe=("Percent_Bleaching", lambda s: (s >= 30).mean() * 100.0),
+            mean_ssta=("SSTA", "mean"),
+            mean_dhw=("SSTA_DHW", "mean"),
+        )
+        .reset_index()
+    )
     return yearly[yearly["surveys"] >= 15].reset_index(drop=True)
 
+
 # ------------------------------------------------------------------------------
-# STYLING — LOW-OPACITY SEA LIGHT, SWIMMING FISH & BUBBLES + HIGH-OPACITY CONTENT
+# SLIDE-MATCHED PALETTE & TYPOGRAPHY (#0C3C78 Royal Ocean + #FFB8C6 Coral Pink)
 # ------------------------------------------------------------------------------
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Titan+One&family=Fredoka:wght@600;700&family=Baloo+2:wght@600;700;800&display=swap');
-html { scroll-behavior: smooth; }
-.stApp {
-    background: linear-gradient(180deg, #023e68 0%, #012547 34%, #001329 70%, #000814 100%) !important;
-    color: #e0f2fe !important;
+PALETTE = {
+    "bg_deep": "#092c59",
+    "bg_main": "#0c3c78",
+    "card": "#10488c",
+    "card_alt": "#0d3f7d",
+    "border": "#2a69b0",
+    "coral_pink": "#ffb8c6",
+    "coral_rose": "#d95b75",
+    "turtle_teal": "#3fa69b",
+    "sand_gold": "#e5be78",
+    "lagoon_blue": "#74c2e1",
+    "cream": "#fdf6f0",
+    "muted_ink": "#b8d4f0",
+    "slate": "#647c99",
 }
+
+st.markdown(
+    """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+html, body {
+    background-color: #0c3c78 !important;
+    color: #fdf6f0 !important;
+    font-family: 'Plus Jakarta Sans', sans-serif !important;
+}
+
+.stApp {
+    background: transparent !important;
+    color: #fdf6f0 !important;
+}
+
 [data-testid="stHeader"],
 [data-testid="stAppViewContainer"],
 [data-testid="stMain"],
 .main {
     background: transparent !important;
 }
+
 [data-testid="stMainBlockContainer"],
 .block-container {
     position: relative !important;
     z-index: 2 !important;
     background: transparent !important;
-    font-family: 'Fredoka', 'Baloo 2', sans-serif !important;
-    font-weight: 700;
-    max-width: 98% !important;
-    padding: 1.2rem 2rem 3.5rem 2rem !important;
+    font-family: 'Plus Jakarta Sans', sans-serif !important;
+    max-width: 1440px !important;
+    padding: 1.15rem 2rem 2.5rem 2rem !important;
 }
-/* Low-Opacity Ambient Background Layer: Shimmering Sea Light, Fish & Rising Bubbles */
+
+/* Illustrated Reef Background Layer matching Title Slide */
 .ocean-ambient-bg {
     position: fixed;
     inset: 0;
     width: 100vw;
     height: 100vh;
     pointer-events: none;
-    z-index: 0;
+    z-index: -1;
     overflow: hidden;
-    opacity: 0.26;
+    opacity: 0.22;
 }
 .ocean-ambient-bg svg {
     width: 100%;
     height: 100%;
     display: block;
 }
-@keyframes seaLightSway1 {
-    0%, 100% { transform: translateX(-28px) skewX(-3deg); opacity: 0.55; }
-    50% { transform: translateX(36px) skewX(3deg); opacity: 0.95; }
+
+@keyframes floatJelly {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-14px); }
 }
-@keyframes seaLightSway2 {
-    0%, 100% { transform: translateX(32px) skewX(2.5deg); opacity: 0.85; }
-    50% { transform: translateX(-34px) skewX(-2.5deg); opacity: 0.45; }
+@keyframes swimSchool {
+    0% { transform: translate3d(-160px, 0, 0); }
+    100% { transform: translate3d(110vw, -10px, 0); }
 }
-@keyframes seaLightSway3 {
-    0%, 100% { transform: translateX(-18px) skewX(-2deg); opacity: 0.45; }
-    50% { transform: translateX(26px) skewX(2deg); opacity: 0.90; }
+@keyframes glideTurtle {
+    0% { transform: translate3d(110vw, 0, 0) scaleX(-1); }
+    100% { transform: translate3d(-180px, 14px, 0) scaleX(-1); }
 }
-@keyframes bgBubbleRise1 {
-    0% { transform: translate3d(0, 105vh, 0); opacity: 0; }
-    12% { opacity: 0.85; }
-    50% { transform: translate3d(18px, 48vh, 0); }
-    88% { opacity: 0.75; }
-    100% { transform: translate3d(-12px, -10vh, 0); opacity: 0; }
-}
-@keyframes bgBubbleRise2 {
-    0% { transform: translate3d(0, 108vh, 0); opacity: 0; }
-    15% { opacity: 0.80; }
-    50% { transform: translate3d(-22px, 52vh, 0); }
-    85% { opacity: 0.70; }
-    100% { transform: translate3d(16px, -10vh, 0); opacity: 0; }
-}
-@keyframes bgFishRight1 {
-    0% { transform: translate3d(-160px, 0px, 0); }
-    50% { transform: translate3d(52vw, -22px, 0); }
-    100% { transform: translate3d(112vw, 10px, 0); }
-}
-@keyframes bgFishLeft1 {
-    0% { transform: translate3d(112vw, 0px, 0) scaleX(-1); }
-    50% { transform: translate3d(48vw, 24px, 0) scaleX(-1); }
-    100% { transform: translate3d(-160px, -12px, 0) scaleX(-1); }
-}
-@keyframes bgFishRight2 {
-    0% { transform: translate3d(-140px, 0px, 0); }
-    50% { transform: translate3d(50vw, 18px, 0); }
-    100% { transform: translate3d(112vw, -14px, 0); }
-}
-@keyframes bgFishLeft2 {
-    0% { transform: translate3d(112vw, 0px, 0) scaleX(-1); }
-    50% { transform: translate3d(54vw, -18px, 0) scaleX(-1); }
-    100% { transform: translate3d(-140px, 14px, 0) scaleX(-1); }
-}
-.bg-ray-1 { animation: seaLightSway1 9s ease-in-out infinite; }
-.bg-ray-2 { animation: seaLightSway2 11s ease-in-out infinite; }
-.bg-ray-3 { animation: seaLightSway3 8s ease-in-out infinite; }
-.bg-bub-a { animation: bgBubbleRise1 11s ease-in infinite; }
-.bg-bub-b { animation: bgBubbleRise2 14s ease-in infinite 2.5s; }
-.bg-bub-c { animation: bgBubbleRise1 12.5s ease-in infinite 5.2s; }
-.bg-bub-d { animation: bgBubbleRise2 10s ease-in infinite 1.4s; }
-.bg-bub-e { animation: bgBubbleRise1 15s ease-in infinite 7.1s; }
-.bg-bub-f { animation: bgBubbleRise2 11.8s ease-in infinite 3.9s; }
-.bg-fish-1 { animation: bgFishRight1 28s linear infinite; will-change: transform; }
-.bg-fish-2 { animation: bgFishLeft1 34s linear infinite 4s; will-change: transform; }
-.bg-fish-3 { animation: bgFishRight2 24s linear infinite 10s; will-change: transform; }
-.bg-fish-4 { animation: bgFishLeft2 31s linear infinite 14s; will-change: transform; }
-h1, h2, h3, h4 {
-    font-family: 'Titan One', 'Fredoka', cursive !important;
-    color: #f0fdfa !important;
-    letter-spacing: 0.03em;
-    font-weight: 900 !important;
-}
+
+.jelly-float { animation: floatJelly 7s ease-in-out infinite; }
+.school-swim { animation: swimSchool 36s linear infinite; }
+.turtle-glide { animation: glideTurtle 46s linear infinite 5s; }
+
 h1 {
-    font-size: 3.05rem !important;
-    line-height: 1.12 !important;
-    margin-bottom: 0.4rem !important;
-    background: linear-gradient(120deg, #ffffff 10%, #00f5d4 50%, #38bdf8 95%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 4px 16px rgba(0, 245, 212, 0.35));
+    font-family: 'Oswald', sans-serif !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.03em !important;
+    color: #ffb8c6 !important;
+    text-shadow: 3px 3px 0px #d95b75 !important;
+    font-size: 2.05rem !important;
+    line-height: 1.15 !important;
+    margin: 0 !important;
 }
-h2 { font-size: 1.95rem !important; margin: 0.6rem 0 0.45rem 0 !important; color: #00f5d4 !important; text-shadow: 0 3px 14px rgba(0, 245, 212, 0.32); }
-h3 { font-size: 1.42rem !important; color: #ffd166 !important; }
-p, label, div, li, span { font-family: 'Fredoka', 'Baloo 2', sans-serif; line-height: 1.6; }
-/* High-Opacity Content Containers & Strong Frame Borders */
-.hero-banner {
-    background: linear-gradient(135deg, rgba(3, 52, 86, 0.96) 0%, rgba(3, 22, 46, 0.97) 100%);
-    border: 2.5px solid rgba(0, 245, 212, 0.72);
-    border-radius: 24px;
-    padding: 22px 28px;
-    margin-bottom: 20px;
-    box-shadow: 0 12px 32px rgba(0, 10, 24, 0.65);
+
+h2 {
+    font-family: 'Oswald', sans-serif !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.02em !important;
+    color: #ffb8c6 !important;
+    text-shadow: 2px 2px 0px #d95b75 !important;
+    font-size: 1.52rem !important;
+    line-height: 1.24 !important;
+    margin: 0.15rem 0 0.85rem 0 !important;
 }
-.fun-pill {
-    display: inline-block;
-    background: rgba(0, 245, 212, 0.24);
-    border: 2px solid #00f5d4;
-    color: #00f5d4;
-    font-family: 'Titan One', cursive;
-    font-size: 0.85rem;
+
+h3, h4 {
+    font-family: 'Plus Jakarta Sans', sans-serif !important;
+    color: #e5be78 !important;
+    font-weight: 800 !important;
+}
+
+p, label, div, li, span {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+}
+
+.topbar-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #2a69b0;
+    margin-bottom: 14px;
+}
+
+.topbar-team {
+    font-size: 0.82rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #d95b75;
+    background: rgba(255, 184, 198, 0.14);
+    border: 1px solid rgba(255, 184, 198, 0.35);
+    padding: 4px 10px;
+    border-radius: 6px;
+}
+
+.topbar-meta {
+    font-size: 0.84rem;
+    color: #b8d4f0;
+    font-weight: 600;
+}
+
+.progress-shell {
+    background-color: #10488c;
+    border: 1px solid #2a69b0;
+    border-radius: 10px;
+    padding: 8px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    height: 100%;
+}
+
+.progress-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #fdf6f0;
+    margin-bottom: 6px;
+}
+
+.progress-track {
+    width: 100%;
+    height: 7px;
+    background-color: #092c59;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    background-color: #ffb8c6;
+    border-radius: 4px;
+    transition: width 0.25s ease;
+}
+
+.chapter-kicker {
+    font-size: 0.78rem;
+    font-weight: 800;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    padding: 4px 14px;
-    border-radius: 999px;
-    margin-bottom: 8px;
+    color: #e5be78;
+    margin-top: 8px;
 }
-.nav-bar {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
-    gap: 11px;
-    margin: 16px 0 26px 0;
-    padding: 16px;
-    background: rgba(4, 24, 48, 0.96);
-    border: 2.5px solid rgba(0, 245, 212, 0.65);
-    border-radius: 20px;
-    box-shadow: 0 10px 28px rgba(0, 10, 24, 0.58);
-}
-.nav-item {
-    display: block;
-    padding: 11px 14px;
-    background: rgba(9, 44, 80, 0.98);
-    border: 2px solid rgba(0, 245, 212, 0.48);
-    border-radius: 14px;
-    color: #f0f9ff !important;
-    text-decoration: none !important;
-    font-size: 0.95rem;
-    font-weight: 700;
-    transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
-}
-.nav-item:hover { border-color: #00f5d4; background: rgba(0, 245, 212, 0.32); color: #ffffff !important; transform: translateY(-2px); }
-.nav-num { color: #ffd166; font-family: 'Titan One', cursive; margin-right: 8px; }
-.glossary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(275px, 1fr)); gap: 14px; margin: 14px 0 26px 0; }
-.glossary-card {
-    background: rgba(4, 24, 48, 0.96);
-    border: 2px solid rgba(0, 245, 212, 0.58);
-    border-radius: 18px;
-    padding: 16px 18px;
-    box-shadow: 0 8px 22px rgba(0, 10, 24, 0.52);
-}
-.glossary-term { color: #38bdf8; font-size: 1.12rem; font-weight: 900; margin-bottom: 6px; font-family: 'Titan One', cursive; }
-.glossary-def { color: #f1f5f9; font-size: 0.92rem; font-weight: 600; line-height: 1.55; margin: 0; }
-.section-anchor { padding-top: 18px; margin-top: 30px; border-top: 2.5px solid rgba(0, 245, 212, 0.48); }
-.section-tag { color: #ffd166; font-size: 0.92rem; font-weight: 900; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 4px; font-family: 'Titan One', cursive; }
-.narrative-box {
-    background: rgba(4, 24, 48, 0.96);
-    border: 2px solid rgba(0, 245, 212, 0.6);
-    border-left: 6px solid #00f5d4;
-    border-radius: 0 18px 18px 0;
-    padding: 18px 22px;
-    margin: 16px 0 12px 0;
-    box-shadow: 0 8px 24px rgba(0, 10, 24, 0.55);
-}
-.narrative-box p { margin: 0 0 10px 0; font-size: 0.96rem; font-weight: 600; color: #f8fafc; }
-.narrative-box p:last-child { margin-bottom: 0; }
-.narrative-label { color: #38bdf8; font-weight: 900; font-family: 'Titan One', cursive; }
+
 div[data-testid="stMetric"] {
-    background: rgba(4, 24, 48, 0.96) !important;
-    border: 2.5px solid rgba(0, 245, 212, 0.65) !important;
-    border-radius: 18px !important;
-    padding: 15px 18px !important;
-    box-shadow: 0 8px 22px rgba(0, 10, 24, 0.55) !important;
+    background-color: #10488c !important;
+    border: 1px solid #2a69b0 !important;
+    border-radius: 10px !important;
+    padding: 12px 16px !important;
 }
-div[data-testid="stMetricValue"] { color: #00f5d4 !important; font-size: 2.05rem !important; font-weight: 900 !important; font-family: 'Titan One', cursive !important; }
-div[data-testid="stMetricLabel"] { color: #7dd3fc !important; font-size: 0.88rem !important; font-weight: 800 !important; text-transform: uppercase !important; letter-spacing: 0.05em !important; }
+
+div[data-testid="stMetricValue"] {
+    color: #ffb8c6 !important;
+    font-size: 1.55rem !important;
+    font-weight: 800 !important;
+}
+
+div[data-testid="stMetricLabel"] {
+    color: #b8d4f0 !important;
+    font-size: 0.78rem !important;
+    font-weight: 700 !important;
+}
+
 div[data-testid="stPlotlyChart"] {
-    border-radius: 18px !important;
-    overflow: hidden !important;
-    border: 2px solid rgba(0, 245, 212, 0.45) !important;
-    box-shadow: 0 8px 24px rgba(0, 10, 24, 0.55) !important;
+    background-color: #10488c !important;
+    border: 1px solid #2a69b0 !important;
+    border-radius: 10px !important;
+    padding: 4px !important;
 }
+
 .stButton > button {
-    border-radius: 22px !important;
-    font-family: 'Titan One', cursive !important;
-    font-size: 1.02rem !important;
-    letter-spacing: 0.03em !important;
-    border: 2.5px solid #00f5d4 !important;
-    background: linear-gradient(135deg, #00f5d4 0%, #00b4d8 100%) !important;
-    color: #021426 !important;
-    box-shadow: 0 5px 18px rgba(0, 245, 212, 0.42) !important;
-    transition: transform 0.16s ease !important;
+    border-radius: 10px !important;
+    font-family: 'Plus Jakarta Sans', sans-serif !important;
+    font-size: 0.86rem !important;
+    font-weight: 700 !important;
+    border: 1px solid #2a69b0 !important;
+    background-color: #10488c !important;
+    color: #fdf6f0 !important;
+    padding: 0.55rem 0.85rem !important;
 }
-.stButton > button:hover { transform: translateY(-2px) scale(1.02) !important; }
-.badge-safe, .badge-warn, .badge-danger {
+
+.stButton > button:hover {
+    background-color: #1659a8 !important;
+    border-color: #ffb8c6 !important;
+}
+
+.stButton > button[kind="primary"] {
+    background-color: #ffb8c6 !important;
+    color: #092c59 !important;
+    border-color: #ffb8c6 !important;
+    font-weight: 800 !important;
+}
+
+.stButton > button[kind="primary"]:hover {
+    background-color: #ffcdd7 !important;
+}
+
+.sim-panel {
+    background-color: #10488c;
+    border: 1px solid #2a69b0;
     border-radius: 10px;
-    padding: 5px 11px;
-    font-size: 0.84rem;
+    padding: 16px 18px;
+}
+
+.badge-safe, .badge-warn, .badge-danger {
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-size: 0.76rem;
     font-weight: 700;
     display: inline-block;
-    margin: 2px 0 8px 0;
+    margin: 0 0 8px 0;
 }
-.badge-safe { background: rgba(0, 245, 212, 0.24); border: 1.5px solid #00f5d4; color: #00f5d4; }
-.badge-warn { background: rgba(255, 209, 102, 0.24); border: 1.5px solid #ffd166; color: #ffd166; }
-.badge-danger { background: rgba(255, 107, 139, 0.26); border: 1.5px solid #ff6b8b; color: #ff6b8b; }
+.badge-safe { background-color: rgba(63, 166, 155, 0.22); border: 1px solid #3fa69b; color: #8be0d6; }
+.badge-warn { background-color: rgba(229, 190, 120, 0.22); border: 1px solid #e5be78; color: #f5dba8; }
+.badge-danger { background-color: rgba(217, 91, 117, 0.24); border: 1px solid #d95b75; color: #ffb8c6; }
+
+div[data-testid="stExpander"] {
+    background-color: #10488c !important;
+    border: 1px solid #2a69b0 !important;
+    border-radius: 10px !important;
+    margin-top: 10px !important;
+}
 </style>
+
 <div class="ocean-ambient-bg" aria-hidden="true">
   <svg viewBox="0 0 1440 900" preserveAspectRatio="none">
-    <defs>
-      <linearGradient id="bgSeaLight" x1="0" y1="0" x2="0.3" y2="1">
-        <stop offset="0%" stop-color="#a5f3fc" stop-opacity="0.75"/>
-        <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="#023e8a" stop-opacity="0"/>
-      </linearGradient>
-    </defs>
-    <!-- Shimmering & Swaying Sea Light Rays -->
-    <polygon class="bg-ray-1" points="120,0 320,0 480,900 190,900" fill="url(#bgSeaLight)"/>
-    <polygon class="bg-ray-2" points="540,0 760,0 940,900 630,900" fill="url(#bgSeaLight)"/>
-    <polygon class="bg-ray-3" points="980,0 1180,0 1360,900 1080,900" fill="url(#bgSeaLight)"/>
-    <polygon class="bg-ray-1" points="360,0 440,0 560,900 410,900" fill="url(#bgSeaLight)" style="animation-delay:2.2s;"/>
-    <polygon class="bg-ray-2" points="820,0 910,0 1050,900 880,900" fill="url(#bgSeaLight)" style="animation-delay:3.4s;"/>
-    <!-- Swimming Fish -->
-    <g class="bg-fish-1">
-      <g transform="translate(0, 175)">
-        <ellipse cx="34" cy="0" rx="28" ry="14" fill="#38bdf8"/>
-        <polygon points="8,0 -10,-12 -6,0 -10,12" fill="#00f5d4"/>
-        <path d="M 24 -12 Q 36 -20 46 -10 Z" fill="#00f5d4"/>
-        <circle cx="50" cy="-3" r="2.5" fill="#e0f2fe"/>
-      </g>
+    <path d="M0,760 Q320,710 720,755 T1440,730 L1440,900 L0,900 Z" fill="#092c59"/>
+    <g class="jelly-float" transform="translate(260, 130)">
+      <path d="M-24,0 C-24,-24 24,-24 24,0 Z" fill="#e5be78"/>
+      <path d="M-14,0 Q-18,22 -12,38 M-4,0 Q-2,24 -6,42 M6,0 Q8,22 4,38 M14,0 Q18,20 14,35" stroke="#e5be78" stroke-width="2.2" fill="none"/>
     </g>
-    <g class="bg-fish-2">
-      <g transform="translate(0, 390)">
-        <ellipse cx="38" cy="0" rx="32" ry="16" fill="#00f5d4"/>
-        <polygon points="8,0 -12,-14 -7,0 -12,14" fill="#ffd166"/>
-        <circle cx="55" cy="-4" r="2.8" fill="#e0f2fe"/>
-      </g>
+    <g class="jelly-float" transform="translate(1140, 160)">
+      <path d="M-20,0 C-20,-20 20,-20 20,0 Z" fill="#e5be78"/>
+      <path d="M-10,0 Q-14,18 -9,32 M0,0 Q2,20 -2,34 M10,0 Q14,18 10,30" stroke="#e5be78" stroke-width="2" fill="none"/>
     </g>
-    <g class="bg-fish-3">
-      <g transform="translate(0, 610)">
-        <polygon points="10,0 34,-18 48,0 34,18" fill="#ffd166"/>
-        <polygon points="10,0 -6,-9 -3,0 -6,9" fill="#38bdf8"/>
-        <circle cx="40" cy="-3" r="2.2" fill="#e0f2fe"/>
-      </g>
+    <g class="school-swim" transform="translate(0, 190)">
+      <ellipse cx="40" cy="0" rx="22" ry="8" fill="#b8d4f0"/><polygon points="18,0 6,-7 9,0 6,7" fill="#b8d4f0"/>
+      <ellipse cx="95" cy="24" rx="20" ry="7.5" fill="#fdf6f0"/><polygon points="75,24 64,18 67,24 64,30" fill="#fdf6f0"/>
+      <ellipse cx="145" cy="-12" rx="21" ry="8" fill="#b8d4f0"/><polygon points="124,-12 112,-18 115,-12 112,-6" fill="#b8d4f0"/>
     </g>
-    <g class="bg-fish-4">
-      <g transform="translate(0, 770)">
-        <ellipse cx="28" cy="0" rx="22" ry="11" fill="#7dd3fc"/>
-        <polygon points="7,0 -8,-10 -5,0 -8,10" fill="#00f5d4"/>
-        <circle cx="41" cy="-2.5" r="2" fill="#e0f2fe"/>
-      </g>
+    <g class="turtle-glide" transform="translate(0, 650)">
+      <ellipse cx="0" cy="0" rx="46" ry="25" fill="#3fa69b" stroke="#74c2e1" stroke-width="2.5"/>
+      <circle cx="52" cy="0" r="12" fill="#3fa69b"/>
+      <path d="M12,-22 L28,-44 M12,22 L28,44" stroke="#3fa69b" stroke-width="8" stroke-linecap="round"/>
     </g>
-    <!-- Rising Air Bubbles -->
-    <g fill="none" stroke="#bae6fd" stroke-width="1.6">
-      <circle cx="140" cy="0" r="6" class="bg-bub-a"/>
-      <circle cx="310" cy="0" r="9" class="bg-bub-b"/>
-      <circle cx="520" cy="0" r="5" class="bg-bub-c"/>
-      <circle cx="760" cy="0" r="8" class="bg-bub-d"/>
-      <circle cx="1010" cy="0" r="6.5" class="bg-bub-e"/>
-      <circle cx="1280" cy="0" r="7.5" class="bg-bub-f"/>
-      <circle cx="220" cy="0" r="4.5" class="bg-bub-e"/>
-      <circle cx="910" cy="0" r="5.5" class="bg-bub-a"/>
-      <circle cx="1160" cy="0" r="8.5" class="bg-bub-c"/>
-    </g>
+    <path d="M85,900 L85,740 Q70,690 52,650 M85,780 Q112,730 128,685" stroke="#d95b75" stroke-width="14" stroke-linecap="round" fill="none"/>
+    <path d="M1340,900 L1340,710 Q1315,650 1295,600 M1340,760 Q1372,710 1390,660" stroke="#d95b75" stroke-width="15" stroke-linecap="round" fill="none"/>
   </svg>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-# ------------------------------------------------------------------------------
-# SHARED CHART & ANIMATED TANK HELPERS
-# ------------------------------------------------------------------------------
-PALETTE = {"healthy": "#00f5d4", "watch": "#ffd166", "bleached": "#ff6b8b", "dead": "#7f4f48", "cool": "#38bdf8", "neutral": "#64748b"}
-AXIS_STYLE = dict(gridcolor="rgba(0, 229, 255, 0.12)", zerolinecolor="rgba(0, 229, 255, 0.20)", linecolor="rgba(0, 229, 255, 0.28)")
+AXIS_STYLE = dict(
+    gridcolor="rgba(184, 212, 240, 0.14)",
+    zerolinecolor="rgba(184, 212, 240, 0.22)",
+    linecolor="rgba(184, 212, 240, 0.28)",
+    tickfont=dict(size=12, color="#b8d4f0"),
+    title_font=dict(size=13, color="#fdf6f0"),
+)
+
 
 def make_layout(**overrides):
     base = dict(
         template="plotly_dark",
-        paper_bgcolor="rgba(4, 24, 48, 0.96)",
-        plot_bgcolor="rgba(5, 22, 44, 0.97)",
-        font=dict(family="Fredoka, Baloo 2, sans-serif", color="#e0f2fe", size=12),
-        margin=dict(l=55, r=35, t=88, b=55),
+        paper_bgcolor="#10488c",
+        plot_bgcolor="#092c59",
+        font=dict(family="Plus Jakarta Sans, sans-serif", color="#fdf6f0", size=12),
+        margin=dict(l=60, r=40, t=78, b=52),
+        hoverlabel=dict(bgcolor="#092c59", bordercolor="#ffb8c6", font=dict(size=12, color="#fdf6f0")),
     )
     base.update(overrides)
     return base
 
-def section_header(anchor: str, tag: str, title: str):
-    st.markdown(f'<div id="{anchor}" class="section-anchor"></div><div class="section-tag">{tag}</div><h2>{title}</h2>', unsafe_allow_html=True)
 
-def render_explanation(context: str, description: str, conclusion: str):
-    st.markdown(f'<div class="narrative-box"><p><span class="narrative-label">1. Reef Context &amp; Data:</span> {context}</p><p><span class="narrative-label">2. How to Read It:</span> {description}</p><p><span class="narrative-label">3. Key Ocean Takeaway:</span> {conclusion}</p></div>', unsafe_allow_html=True)
+def chapter_heading(kicker: str, title: str):
+    st.markdown(
+        f'<div><div class="chapter-kicker">{kicker}</div><h2>{title}</h2></div>',
+        unsafe_allow_html=True,
+    )
 
-def add_linear_trend(fig, x_vals, y_vals, color="#ffd166", name="Linear Trend"):
-    x, y = np.asarray(x_vals, dtype=float), np.asarray(y_vals, dtype=float)
-    valid = np.isfinite(x) & np.isfinite(y)
-    if valid.sum() >= 5:
-        slope, intercept = np.polyfit(x[valid], y[valid], 1)
-        x_line = np.linspace(np.nanmin(x[valid]), np.nanmax(x[valid]), 100)
-        fig.add_trace(go.Scatter(x=x_line, y=slope * x_line + intercept, mode="lines", line=dict(color=color, width=2.2, dash="dash"), name=name, hoverinfo="skip"))
+
+def takeaway_dropdown(text: str):
+    with st.expander("See Key Takeaway", expanded=False):
+        st.markdown(text)
+
+
+# ------------------------------------------------------------------------------
+# INTERACTIVE HTML/SVG TANKS (0–100% CARIBBEAN TROPHIC NETWORK + TIMELINE/SIM)
+# ------------------------------------------------------------------------------
+def render_reef_network_tank():
+    """
+    Interactive SVG & D3-style Caribbean Reef Food Web + 0-100% Bleaching Simulation.
+    Styled in the Deep Royal Ocean (#0c3c78 / #092c59) theme to match Historical Reef Replay.
+    """
+    html_code = """
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8" />
+      <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+          background: transparent;
+          font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          color: #ffffff;
+          overflow-x: hidden;
+        }
+        .sim-card {
+          background: #0c3c78;
+          border: 1px solid rgba(168, 205, 224, 0.28);
+          border-radius: 16px;
+          overflow: hidden;
+          box-shadow: 0 12px 32px rgba(5, 25, 55, 0.45);
+        }
+        .tank-wrap {
+          position: relative;
+          width: 100%;
+          background: linear-gradient(180deg, #124b94 0%, #0c3c78 52%, #092c59 100%);
+        }
+        svg#reef-web-svg {
+          width: 100%;
+          height: auto;
+          display: block;
+          user-select: none;
+        }
+        /* Top Floating HUD Cards (matching Historical Reef Replay) */
+        .hud-top {
+          position: absolute;
+          top: 14px;
+          left: 16px;
+          right: 16px;
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 12px;
+          pointer-events: none;
+          z-index: 10;
+        }
+        .hud-panel {
+          background: rgba(9, 44, 89, 0.90);
+          border: 1px solid rgba(168, 205, 224, 0.28);
+          border-radius: 12px;
+          padding: 10px 14px;
+          backdrop-filter: blur(8px);
+          pointer-events: auto;
+          box-shadow: 0 6px 18px rgba(4, 20, 44, 0.35);
+        }
+        .legend-header {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+          font-size: 12px;
+          color: #eef5fc;
+        }
+        .legend-title {
+          font-weight: 800;
+          color: #ffffff;
+          font-size: 13px;
+        }
+        .legend-item {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-weight: 600;
+          color: #d6e7f7;
+        }
+        .dot {
+          width: 9px;
+          height: 9px;
+          border-radius: 50%;
+          display: inline-block;
+        }
+        .source-sub {
+          margin-top: 4px;
+          font-size: 11px;
+          color: #a8cde0;
+          font-weight: 600;
+        }
+        .toggle-btn {
+          background: rgba(20, 82, 158, 0.65);
+          color: #ffb8c6;
+          border: 1px solid rgba(255, 184, 198, 0.55);
+          border-radius: 8px;
+          padding: 4px 11px;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+          margin-left: 8px;
+          transition: all 0.2s ease;
+        }
+        .toggle-btn:hover {
+          background: #ffb8c6;
+          color: #092c59;
+        }
+        .status-pill {
+          text-align: right;
+          min-width: 210px;
+        }
+        .status-main {
+          font-size: 13px;
+          font-weight: 800;
+          color: #ffb8c6;
+        }
+        .status-sub {
+          font-size: 11px;
+          font-weight: 600;
+          color: #d6e7f7;
+          margin-top: 3px;
+        }
+        /* Controls Footer (matching Historical Reef Replay) */
+        .controls-panel {
+          background: #092c59;
+          border-top: 1px solid rgba(168, 205, 224, 0.22);
+          padding: 14px 18px 18px 18px;
+        }
+        .narrative-banner {
+          text-align: center;
+          font-size: 13px;
+          font-weight: 700;
+          color: #ffffff;
+          margin-bottom: 12px;
+        }
+        .slider-row {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          margin-bottom: 12px;
+        }
+        .play-btn {
+          background: #ffb8c6;
+          color: #092c59;
+          border: none;
+          border-radius: 999px;
+          padding: 7px 16px;
+          font-size: 12px;
+          font-weight: 800;
+          cursor: pointer;
+          white-space: nowrap;
+          box-shadow: 0 3px 10px rgba(255, 184, 198, 0.3);
+          transition: transform 0.15s ease, background 0.2s ease;
+        }
+        .play-btn:hover {
+          background: #ffc9d4;
+          transform: translateY(-1px);
+        }
+        .slider-label {
+          font-size: 12px;
+          font-weight: 700;
+          color: #a8cde0;
+          white-space: nowrap;
+        }
+        input[type="range"]#bleach-slider {
+          flex: 1;
+          -webkit-appearance: none;
+          appearance: none;
+          height: 6px;
+          border-radius: 999px;
+          background: linear-gradient(90deg, #3fa69b 0%, #e5be78 45%, #d95b75 78%, #f8fafc 100%);
+          outline: none;
+          cursor: pointer;
+        }
+        input[type="range"]#bleach-slider::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          appearance: none;
+          width: 18px;
+          height: 18px;
+          border-radius: 50%;
+          background: #ffb8c6;
+          border: 2.5px solid #ffffff;
+          box-shadow: 0 0 8px rgba(0,0,0,0.4);
+          cursor: pointer;
+        }
+        .dhw-readout {
+          font-size: 13px;
+          font-weight: 800;
+          color: #e5be78;
+          white-space: nowrap;
+        }
+        .preset-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-bottom: 14px;
+        }
+        .preset-group {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 7px;
+        }
+        .preset-title {
+          font-size: 11px;
+          font-weight: 700;
+          color: #a8cde0;
+          margin-right: 4px;
+        }
+        .preset-btn {
+          background: rgba(18, 75, 148, 0.45);
+          color: #eef5fc;
+          border: 1px solid rgba(168, 205, 224, 0.30);
+          border-radius: 8px;
+          padding: 5px 11px;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+        .preset-btn:hover, .preset-btn.active {
+          background: #14529e;
+          border-color: #ffb8c6;
+          color: #ffb8c6;
+        }
+        .hint-text {
+          font-size: 11px;
+          color: #a8cde0;
+          font-weight: 600;
+        }
+        .kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
+          gap: 10px;
+        }
+        .kpi-box {
+          background: rgba(12, 60, 120, 0.55);
+          border: 1px solid rgba(168, 205, 224, 0.22);
+          border-radius: 10px;
+          padding: 9px 12px;
+        }
+        .kpi-label {
+          font-size: 10px;
+          font-weight: 700;
+          letter-spacing: 0.05em;
+          color: #a8cde0;
+          text-transform: uppercase;
+        }
+        .kpi-val {
+          font-size: 16px;
+          font-weight: 800;
+          color: #ffffff;
+          margin-top: 2px;
+        }
+        .tier-label {
+          font-size: 11px;
+          font-weight: 800;
+          fill: #a8cde0;
+          letter-spacing: 0.02em;
+        }
+        .node-label {
+          font-size: 9.5px;
+          font-weight: 700;
+          fill: #eef5fc;
+          text-anchor: middle;
+          pointer-events: none;
+        }
+        .benthic-label {
+          font-size: 10.5px;
+          font-weight: 800;
+          fill: #ffffff;
+          text-anchor: middle;
+          pointer-events: none;
+        }
+        .species-node {
+          cursor: pointer;
+          transition: opacity 0.25s ease, filter 0.25s ease;
+        }
+        .web-link {
+          transition: stroke 0.25s ease, stroke-opacity 0.25s ease, stroke-width 0.2s ease;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="sim-card">
+        <div class="tank-wrap">
+          <!-- Top Floating HUD -->
+          <div class="hud-top">
+            <div class="hud-panel" id="legend-box">
+              <div class="legend-header">
+                <span class="legend-title">Legend &amp; Sources</span>
+                <span id="legend-details" style="display:inline-flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                  <span class="legend-item"><span style="border-bottom:2px dashed #ffb8c6; width:14px; display:inline-block;"></span> Direct: Eats reef builder</span>
+                  <span class="legend-item"><span style="border-bottom:2px dotted #a8cde0; width:14px; display:inline-block;"></span> Indirect: Eats prey</span>
+                  <span class="legend-item"><span class="dot" style="background:#d95b75;"></span> Corals</span>
+                  <span class="legend-item"><span class="dot" style="background:#9b87f5;"></span> Sea Fans</span>
+                  <span class="legend-item"><span class="dot" style="background:#e59838;"></span> Sponges</span>
+                  <span class="legend-item"><span class="dot" style="background:#3fa69b;"></span> Algae</span>
+                  <span class="legend-item"><span class="dot" style="background:#68b684;"></span> Seagrass</span>
+                </span>
+                <button class="toggle-btn" id="toggle-legend-btn" onclick="toggleLegend()">Hide</button>
+              </div>
+              <div class="source-sub" id="legend-source">
+                Source: Caribbean Reef Trophic Web (241 guilds, 3,895 links; 37 shown)
+              </div>
+            </div>
+
+            <div class="hud-panel status-pill">
+              <div class="status-main" id="hud-status-title">Living Reef: 100% Connected</div>
+              <div class="status-sub" id="hud-status-sub">All 37 guilds active (241 total)</div>
+            </div>
+          </div>
+
+          <!-- Deep Ocean SVG Food Web Tank -->
+          <svg id="reef-web-svg" viewBox="0 0 1160 540" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="deepWaterGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#14529e"/>
+                <stop offset="32%" stop-color="#0e4385"/>
+                <stop offset="72%" stop-color="#0b366d"/>
+                <stop offset="100%" stop-color="#082852"/>
+              </linearGradient>
+              <linearGradient id="waterBandMid" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#195eb3" stop-opacity="0.32"/>
+                <stop offset="100%" stop-color="#092c59" stop-opacity="0.05"/>
+              </linearGradient>
+              <linearGradient id="sandBedGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#e5be78"/>
+                <stop offset="100%" stop-color="#c49a52"/>
+              </linearGradient>
+              <linearGradient id="moundGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#b89254"/>
+                <stop offset="100%" stop-color="#8c6b37"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Background Ocean Layers (Matches Historical Reef Replay) -->
+            <rect x="0" y="0" width="1160" height="540" fill="url(#deepWaterGrad)"/>
+            <path d="M0,125 Q290,105 580,125 T1160,125 L1160,340 L0,340 Z" fill="url(#waterBandMid)"/>
+            <path d="M0,255 Q340,235 680,255 T1160,255 L1160,480 L0,480 Z" fill="#072247" opacity="0.45"/>
+
+            <!-- Subtle Ambient Bubbles -->
+            <g fill="#a8cde0" opacity="0.22">
+              <circle cx="145" cy="180" r="3"/>
+              <circle cx="430" cy="145" r="2.5"/>
+              <circle cx="790" cy="165" r="3.5"/>
+              <circle cx="965" cy="215" r="2.5"/>
+              <circle cx="620" cy="310" r="2.5"/>
+              <circle cx="265" cy="335" r="3"/>
+            </g>
+
+            <!-- Trophic Tier Headers -->
+            <text x="275" y="92" class="tier-label">Apex and Pelagic Predators (TL 3.5–4.2)</text>
+            <text x="275" y="185" class="tier-label">Mid-Trophic Reef Predators (TL 3.2–3.7)</text>
+            <text x="275" y="276" class="tier-label">Reef Herbivores, Omnivores and Turtles (TL 2.0–3.1)</text>
+            <text x="275" y="365" class="tier-label">Benthic Invertebrates and Specialists (TL 2.0–2.7)</text>
+
+            <!-- Network Trophic Links Layer -->
+            <g id="links-layer"></g>
+
+            <!-- Sandy Seabed & Reef Mound (Matches Historical Reef Replay Palette) -->
+            <path d="M0,492 Q290,478 580,490 T1160,484 L1160,540 L0,540 Z" fill="url(#sandBedGrad)"/>
+            <path d="M452,492 Q580,432 710,492 Z" fill="url(#moundGrad)"/>
+
+            <!-- Benthic Foundation Organisms Layer -->
+            <g id="benthic-layer"></g>
+
+            <!-- Swimming & Benthic Fauna Nodes Layer -->
+            <g id="nodes-layer"></g>
+          </svg>
+        </div>
+
+        <!-- Bottom Interactive Controls & KPIs -->
+        <div class="controls-panel">
+          <div class="narrative-banner" id="narrative-text">
+            0% Bleached (0.0 DHW): Healthy reef — calcifying corals and seagrasses anchor all 37 guilds (241 total).
+          </div>
+
+          <div class="slider-row">
+            <button class="play-btn" id="play-btn" onclick="toggleAutoPlay()">Play Auto-Cycle</button>
+            <span class="slider-label">Bleaching Severity (0–100%):</span>
+            <input type="range" id="bleach-slider" min="0" max="100" value="0" oninput="onSliderInput(this.value)"/>
+            <span class="dhw-readout" id="dhw-readout">0% (0.0 DHW)</span>
+          </div>
+
+          <div class="preset-row">
+            <div class="preset-group">
+              <span class="preset-title">Jump to Bleaching %:</span>
+              <button class="preset-btn active" data-val="0" onclick="setBleaching(0)">0% Healthy</button>
+              <button class="preset-btn" data-val="25" onclick="setBleaching(25)">25% Early Stress</button>
+              <button class="preset-btn" data-val="50" onclick="setBleaching(50)">50% Algal Shift</button>
+              <button class="preset-btn" data-val="75" onclick="setBleaching(75)">75% Severe Bleaching</button>
+              <button class="preset-btn" data-val="100" onclick="setBleaching(100)">100% Reef Collapse</button>
+            </div>
+            <div class="hint-text">
+              Hover any species/coral to trace food web &bull; Click species to cut/restore links
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-box">
+              <div class="kpi-label">Bleached Reefs</div>
+              <div class="kpi-val" id="kpi-bleach" style="color:#ffb8c6;">0%</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Thermal Stress</div>
+              <div class="kpi-val" id="kpi-dhw" style="color:#e5be78;">0.0 DHW</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Surviving Guilds (Shown / Web)</div>
+              <div class="kpi-val" id="kpi-guilds" style="color:#3fa69b;">37 / 37 (~241 / 241)</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Intact Trophic Links</div>
+              <div class="kpi-val" id="kpi-links" style="color:#a8cde0;">100%</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <script>
+        const BENTHIC = [
+          { id: "seagrass", name: "Seagrasses", x: 405, y: 478, threshold: 92, color: "#68b684" },
+          { id: "sponges", name: "Sponges", x: 486, y: 472, threshold: 88, color: "#e59838" },
+          { id: "corals", name: "Stony Corals", x: 542, y: 468, threshold: 30, color: "#d95b75" },
+          { id: "algae", name: "Algae / Turf", x: 598, y: 468, threshold: 105, color: "#3fa69b" },
+          { id: "seafans", name: "Sea Fans", x: 652, y: 472, threshold: 62, color: "#9b87f5" }
+        ];
+
+        const SPECIES = [
+          // Tier 1: Apex & Pelagic Predators (TL 3.5-4.2)
+          { id: "nurse_shark", name: "Nurse Shark", tier: 1, x: 325, y: 118, threshold: 78, color: "#9fb3c8", shape: "shark", prey: ["french_grunt", "squirrelfish", "octopus", "lobster"] },
+          { id: "amberjack", name: "Amberjack", tier: 1, x: 430, y: 132, threshold: 74, color: "#8fb8de", shape: "fish", prey: ["squirrelfish", "damselfish", "blenny"] },
+          { id: "reef_snapper", name: "Reef Snapper", tier: 1, x: 525, y: 118, threshold: 70, color: "#e07a7a", shape: "fish", prey: ["french_grunt", "blenny", "lobster", "shrimp"] },
+          { id: "barracuda", name: "Great Barracuda", tier: 1, x: 635, y: 130, threshold: 76, color: "#b8c7d9", shape: "barracuda", prey: ["wrasse", "parrotfish", "damselfish"] },
+          { id: "grouper", name: "Nassau Grouper", tier: 1, x: 735, y: 118, threshold: 68, color: "#d4a373", shape: "fish", prey: ["squirrelfish", "hogfish", "octopus", "lobster"] },
+          { id: "reef_shark", name: "Caribbean Reef Shark", tier: 1, x: 840, y: 132, threshold: 82, color: "#8ea4bd", shape: "shark", prey: ["wrasse", "moray", "eagle_ray", "parrotfish"] },
+
+          // Tier 2: Mid-Trophic Reef Predators (TL 3.2-3.7)
+          { id: "french_grunt", name: "French Grunt", tier: 2, x: 300, y: 210, threshold: 62, color: "#e5be78", shape: "fish", prey: ["polychaete", "urchin", "shrimp"] },
+          { id: "squirrelfish", name: "Squirrelfish", tier: 2, x: 365, y: 224, threshold: 60, color: "#e06d6d", shape: "fish", prey: ["polychaete", "lobster", "shrimp"] },
+          { id: "wrasse", name: "Reef Wrasse", tier: 2, x: 425, y: 210, threshold: 58, color: "#6ba4d9", shape: "fish", prey: ["urchin", "gastropod", "corallivore_snail"] },
+          { id: "octopus", name: "Caribbean Reef Octopus", tier: 2, x: 488, y: 224, threshold: 64, color: "#c97b9c", shape: "octopus", prey: ["gastropod", "lobster", "shrimp"] },
+          { id: "squid", name: "Caribbean Reef Squid", tier: 2, x: 552, y: 210, threshold: 66, color: "#9b87f5", shape: "squid", prey: ["blenny", "shrimp"] },
+          { id: "hogfish", name: "Hogfish", tier: 2, x: 615, y: 224, threshold: 56, color: "#d9826c", shape: "fish", prey: ["urchin", "gastropod", "corallivore_snail"] },
+          { id: "moray", name: "Moray Eel", tier: 2, x: 675, y: 210, threshold: 65, color: "#84b582", shape: "eel", prey: ["octopus", "damselfish", "lobster"] },
+          { id: "eagle_ray", name: "Spotted Eagle Ray", tier: 2, x: 738, y: 224, threshold: 70, color: "#7aa6d6", shape: "ray", prey: ["gastropod", "lobster", "seagrass"] },
+          { id: "trumpetfish", name: "Trumpetfish", tier: 2, x: 800, y: 210, threshold: 58, color: "#c9b37e", shape: "barracuda", prey: ["damselfish", "blenny", "shrimp"] },
+          { id: "red_hind", name: "Red Hind", tier: 2, x: 865, y: 224, threshold: 62, color: "#d96b6b", shape: "fish", prey: ["lobster", "shrimp", "blenny"] },
+
+          // Tier 3: Reef Herbivores, Omnivores & Turtles (TL 2.0-3.1)
+          { id: "green_turtle", name: "Green Sea Turtle", tier: 3, x: 300, y: 300, threshold: 84, color: "#68b684", shape: "turtle", prey: ["seagrass", "algae"] },
+          { id: "filefish", name: "Filefish", tier: 3, x: 352, y: 314, threshold: 48, color: "#9ec488", shape: "fish", prey: ["seafans", "algae", "sponges"] },
+          { id: "cowfish", name: "Cowfish", tier: 3, x: 404, y: 300, threshold: 52, color: "#d4c36a", shape: "fish", prey: ["sponges", "algae", "seagrass"] },
+          { id: "trunkfish", name: "Trunkfish", tier: 3, x: 456, y: 314, threshold: 54, color: "#c9ba7a", shape: "fish", prey: ["polychaete", "sponges", "seagrass"] },
+          { id: "angelfish", name: "Angelfish", tier: 3, x: 508, y: 300, threshold: 46, color: "#e5be78", shape: "angel", prey: ["sponges", "corals", "algae"] },
+          { id: "triggerfish", name: "Triggerfish", tier: 3, x: 560, y: 314, threshold: 55, color: "#8994c9", shape: "fish", prey: ["urchin", "corals", "algae"] },
+          { id: "parrotfish", name: "Parrotfish", tier: 3, x: 612, y: 300, threshold: 58, color: "#3fa69b", shape: "fish", prey: ["algae", "corals"] },
+          { id: "butterflyfish", name: "Butterflyfish", tier: 3, x: 664, y: 314, threshold: 34, color: "#f2c94c", shape: "angel", prey: ["corals", "seafans"] },
+          { id: "damselfish", name: "Damselfish", tier: 3, x: 716, y: 300, threshold: 44, color: "#569cd6", shape: "fish", prey: ["algae", "corals"] },
+          { id: "blenny", name: "Blenny", tier: 3, x: 768, y: 314, threshold: 50, color: "#8ab4d8", shape: "fish", prey: ["algae", "polychaete"] },
+          { id: "sergeant_major", name: "Sergeant Major", tier: 3, x: 820, y: 300, threshold: 52, color: "#e0b85c", shape: "fish", prey: ["algae", "corals"] },
+          { id: "hawksbill", name: "Hawksbill Turtle", tier: 3, x: 872, y: 314, threshold: 76, color: "#7cc47f", shape: "turtle", prey: ["sponges", "corals"] },
+
+          // Tier 4: Benthic Invertebrates & Specialists (TL 2.0-2.7)
+          { id: "polychaete", name: "Corallivorous Polychaete", tier: 4, x: 300, y: 392, threshold: 38, color: "#c98bb8", shape: "worm", prey: ["corals"] },
+          { id: "urchin", name: "Diadema Urchin", tier: 4, x: 372, y: 406, threshold: 68, color: "#9b87f5", shape: "urchin", prey: ["algae", "seagrass"] },
+          { id: "pencil_urchin", name: "Pencil Urchin", tier: 4, x: 444, y: 392, threshold: 52, color: "#b59e6b", shape: "urchin", prey: ["corals", "algae"] },
+          { id: "nudibranch", name: "Spongivorous Nudibranch", tier: 4, x: 516, y: 406, threshold: 58, color: "#d4b483", shape: "slug", prey: ["sponges"] },
+          { id: "gastropod", name: "Omnivorous Gastropod", tier: 4, x: 588, y: 392, threshold: 62, color: "#a8c49a", shape: "snail", prey: ["algae", "seagrass"] },
+          { id: "corallivore_snail", name: "Corallivorous Snail", tier: 4, x: 660, y: 406, threshold: 32, color: "#d96b82", shape: "snail", prey: ["corals"] },
+          { id: "gorgonian_snail", name: "Gorgonian Snail", tier: 4, x: 732, y: 392, threshold: 56, color: "#b39ddb", shape: "snail", prey: ["seafans"] },
+          { id: "lobster", name: "Coral Macrocrustacean", tier: 4, x: 804, y: 406, threshold: 48, color: "#e07a5f", shape: "crab", prey: ["corals", "algae", "gastropod"] },
+          { id: "shrimp", name: "Cleaner Shrimp", tier: 4, x: 876, y: 392, threshold: 45, color: "#f48fb1", shape: "shrimp", prey: ["corals", "sponges"] }
+        ];
+
+        const benthicIds = new Set(BENTHIC.map(b => b.id));
+        const nodeMap = {};
+        BENTHIC.forEach(b => nodeMap[b.id] = b);
+        SPECIES.forEach(s => nodeMap[s.id] = s);
+
+        // Build all trophic links
+        const LINKS = [];
+        SPECIES.forEach(sp => {
+          sp.prey.forEach(preyId => {
+            if (nodeMap[preyId]) {
+              LINKS.push({
+                id: `${sp.id}->${preyId}`,
+                source: sp.id,
+                target: preyId,
+                isDirectBenthic: benthicIds.has(preyId)
+              });
+            }
+          });
+        });
+
+        let bleachingPct = 0;
+        let hoveredNode = null;
+        const disabledNodes = new Set();
+        let autoTimer = null;
+
+        function buildSpeciesGlyph(sp) {
+          const c = sp.color;
+          switch (sp.shape) {
+            case "shark":
+              return `<path d="M-24,2 Q-8,-8 12,-2 L24,-8 L20,2 L25,9 L11,5 Q-8,9 -24,2 Z M-4,-4 L2,-13 L6,-3 Z" fill="${c}" stroke="#092c59" stroke-width="1.1"/>`;
+            case "barracuda":
+              return `<path d="M-26,0 L18,-3 L26,-7 L23,0 L26,7 L18,3 Z" fill="${c}" stroke="#092c59" stroke-width="1"/>`;
+            case "octopus":
+              return `<ellipse cx="0" cy="-4" rx="8" ry="9" fill="${c}" stroke="#092c59" stroke-width="1"/><path d="M-7,3 Q-10,12 -6,14 M-3,4 Q-4,13 -1,15 M2,4 Q3,13 1,15 M6,3 Q10,12 7,14" stroke="${c}" stroke-width="2.4" fill="none" stroke-linecap="round"/>`;
+            case "squid":
+              return `<polygon points="0,-14 -8,-3 8,-3" fill="${c}" stroke="#092c59" stroke-width="1"/><rect x="-6" y="-3" width="12" height="8" rx="3" fill="${c}"/><path d="M-5,5 L-7,14 M-2,5 L-2,15 M2,5 L2,15 M5,5 L7,14" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`;
+            case "eel":
+              return `<path d="M-22,2 Q-12,-6 -2,2 T18,2 Q22,0 24,2 Q21,5 17,4 Q7,10 -3,4 T-22,2 Z" fill="${c}" stroke="#092c59" stroke-width="1"/>`;
+            case "ray":
+              return `<polygon points="0,-10 18,2 0,7 -18,2" fill="${c}" stroke="#092c59" stroke-width="1"/><line x1="0" y1="7" x2="4" y2="16" stroke="${c}" stroke-width="2"/>`;
+            case "turtle":
+              return `<ellipse cx="0" cy="0" rx="11" ry="8" fill="${c}" stroke="#092c59" stroke-width="1.1"/><circle cx="-13" cy="-1" r="3.5" fill="${c}"/><path d="M-6,-7 L-11,-13 M5,-7 L10,-12 M-6,7 L-10,12 M5,7 L9,12" stroke="${c}" stroke-width="2.6" stroke-linecap="round"/>`;
+            case "angel":
+              return `<polygon points="-13,0 0,-13 12,0 0,13" fill="${c}" stroke="#092c59" stroke-width="1"/><polygon points="10,0 17,-6 17,6" fill="${c}"/><line x1="-2" y1="-10" x2="-2" y2="10" stroke="#092c59" stroke-width="1.5"/>`;
+            case "urchin":
+              return `<circle cx="0" cy="0" r="6" fill="${c}"/><g stroke="${c}" stroke-width="1.6"><line x1="0" y1="-11" x2="0" y2="11"/><line x1="-11" y1="0" x2="11" y2="0"/><line x1="-8" y1="-8" x2="8" y2="8"/><line x1="-8" y1="8" x2="8" y2="-8"/></g>`;
+            case "snail":
+              return `<path d="M-11,5 Q0,8 12,4 Q8,0 -10,2 Z" fill="#e5be78"/><circle cx="0" cy="-1" r="6.5" fill="${c}" stroke="#092c59" stroke-width="1"/>`;
+            case "slug":
+            case "worm":
+              return `<path d="M-13,3 Q-5,-5 3,2 T14,1" stroke="${c}" stroke-width="5.5" fill="none" stroke-linecap="round"/>`;
+            case "crab":
+            case "shrimp":
+              return `<ellipse cx="0" cy="1" rx="9" ry="5.5" fill="${c}" stroke="#092c59" stroke-width="1"/><path d="M-9,-1 L-15,-6 M9,-1 L15,-6 M-7,5 L-11,10 M7,5 L11,10" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`;
+            default:
+              return `<ellipse cx="-2" cy="0" rx="13" ry="7" fill="${c}" stroke="#092c59" stroke-width="1.1"/><polygon points="10,0 18,-6 18,6" fill="${c}" stroke="#092c59" stroke-width="1"/><circle cx="-8" cy="-2" r="1.4" fill="#092c59"/>`;
+          }
+        }
+
+        function initScene() {
+          const linksLayer = document.getElementById("links-layer");
+          const benthicLayer = document.getElementById("benthic-layer");
+          const nodesLayer = document.getElementById("nodes-layer");
+
+          // Render links
+          LINKS.forEach(lk => {
+            const s = nodeMap[lk.source];
+            const t = nodeMap[lk.target];
+            const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            line.setAttribute("id", `link-${lk.id}`);
+            line.setAttribute("class", "web-link");
+            line.setAttribute("x1", s.x);
+            line.setAttribute("y1", s.y + 6);
+            line.setAttribute("x2", t.x);
+            line.setAttribute("y2", t.y - 6);
+            line.setAttribute("stroke", lk.isDirectBenthic ? "#ffb8c6" : "#a8cde0");
+            line.setAttribute("stroke-opacity", lk.isDirectBenthic ? "0.28" : "0.20");
+            line.setAttribute("stroke-width", "1.2");
+            line.setAttribute("stroke-dasharray", lk.isDirectBenthic ? "4,3" : "2,3");
+            linksLayer.appendChild(line);
+          });
+
+          // Render Benthic Foundation Illustrations (Deep Ocean + Coral/Teal/Gold palette)
+          benthicLayer.innerHTML = `
+            <!-- Seagrasses (Left & Right meadows) -->
+            <g id="node-seagrass" class="species-node" transform="translate(405, 488)">
+              <path d="M-38,0 Q-42,-28 -34,-50 M-28,0 Q-24,-34 -30,-56 M-18,0 Q-22,-30 -14,-52 M-8,0 Q-4,-36 -10,-58 M2,0 Q-2,-28 6,-48 M12,0 Q16,-34 10,-55 M24,0 Q20,-26 28,-46"
+                    stroke="#68b684" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+              <text x="0" y="22" class="benthic-label">Seagrasses</text>
+            </g>
+            <g id="seagrass-right-meadow" transform="translate(795, 486)">
+              <path d="M-45,0 Q-48,-24 -42,-44 M-35,0 Q-31,-30 -37,-48 M15,0 Q12,-28 18,-48 M26,0 Q30,-32 24,-52 M55,0 Q52,-26 58,-46 M66,0 Q70,-30 64,-50"
+                    stroke="#68b684" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.88"/>
+            </g>
+
+            <!-- Sponges (Barrel sponges) -->
+            <g id="node-sponges" class="species-node" transform="translate(486, 484)">
+              <rect x="-15" y="-26" width="12" height="26" rx="3" fill="#e59838"/>
+              <ellipse cx="-9" cy="-26" rx="6" ry="2.2" fill="#092c59"/>
+              <rect x="1" y="-19" width="11" height="19" rx="3" fill="#f0ad4e"/>
+              <ellipse cx="6.5" cy="-19" rx="5.5" ry="2" fill="#092c59"/>
+              <text x="0" y="26" class="benthic-label">Sponges</text>
+            </g>
+
+            <!-- Stony Corals (Brain + Staghorn in Coral Pink/Rose) -->
+            <g id="node-corals" class="species-node" transform="translate(542, 480)">
+              <path id="coral-brain" d="M-26,0 A20,18 0 0,1 14,0 Z" fill="#d95b75"/>
+              <path id="coral-stag" d="M2,0 L2,-28 M2,-14 L-10,-25 M2,-18 L14,-29 M14,-29 L19,-37 M-10,-25 L-15,-34"
+                    stroke="#ffb8c6" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+              <text x="0" y="30" class="benthic-label">Stony Corals</text>
+            </g>
+
+            <!-- Algae / Turf (Expands as corals bleach!) -->
+            <g id="node-algae" class="species-node" transform="translate(598, 480)">
+              <path id="algae-tuft" d="M-16,0 Q-20,-18 -12,-28 Q-6,-15 -2,0 Q2,-22 10,-30 Q16,-16 14,0 Z"
+                    fill="#3fa69b" opacity="0.88"/>
+              <text x="0" y="30" class="benthic-label">Algae / Turf</text>
+            </g>
+
+            <!-- Sea Fans (Gorgonians) -->
+            <g id="node-seafans" class="species-node" transform="translate(652, 482)">
+              <path d="M0,0 L0,-32 M0,-10 Q-14,-16 -16,-28 M0,-16 Q14,-20 16,-32 M0,-22 Q-10,-28 -10,-36 M0,-25 Q10,-30 10,-38"
+                    stroke="#9b87f5" stroke-width="3" fill="none" stroke-linecap="round"/>
+              <text x="0" y="28" class="benthic-label">Sea Fans</text>
+            </g>
+          `;
+
+          BENTHIC.forEach(b => {
+            const el = document.getElementById(`node-${b.id}`);
+            el.addEventListener("mouseenter", () => { hoveredNode = b.id; updateVisuals(); });
+            el.addEventListener("mouseleave", () => { hoveredNode = null; updateVisuals(); });
+            el.addEventListener("click", () => toggleNodeManual(b.id));
+          });
+
+          // Render Fauna Nodes
+          SPECIES.forEach(sp => {
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            g.setAttribute("id", `node-${sp.id}`);
+            g.setAttribute("class", "species-node");
+            g.setAttribute("transform", `translate(${sp.x}, ${sp.y})`);
+            g.innerHTML = `${buildSpeciesGlyph(sp)}<text x="0" y="22" class="node-label">${sp.name}</text>`;
+            g.addEventListener("mouseenter", () => { hoveredNode = sp.id; updateVisuals(); });
+            g.addEventListener("mouseleave", () => { hoveredNode = null; updateVisuals(); });
+            g.addEventListener("click", () => toggleNodeManual(sp.id));
+            nodesLayer.appendChild(g);
+          });
+
+          updateVisuals();
+        }
+
+        function toggleNodeManual(id) {
+          if (disabledNodes.has(id)) {
+            disabledNodes.delete(id);
+          } else {
+            disabledNodes.add(id);
+          }
+          updateVisuals();
+        }
+
+        function isNodeAlive(node) {
+          if (disabledNodes.has(node.id)) return false;
+          if (node.id === "algae") return true;
+          return bleachingPct < node.threshold;
+        }
+
+        function updateVisuals() {
+          const dhw = (bleachingPct * 0.16).toFixed(1);
+          document.getElementById("dhw-readout").textContent = `${bleachingPct}% (${dhw} DHW)`;
+          document.getElementById("kpi-bleach").textContent = `${bleachingPct}%`;
+          document.getElementById("kpi-dhw").textContent = `${dhw} DHW`;
+
+          // Coral whitening & Algae overgrowth transition
+          const coralEl = document.getElementById("node-corals");
+          const brainEl = document.getElementById("coral-brain");
+          const stagEl = document.getElementById("coral-stag");
+          const algaeTuft = document.getElementById("algae-tuft");
+
+          if (bleachingPct >= 30 || disabledNodes.has("corals")) {
+            brainEl.setAttribute("fill", "#e2e8f0");
+            stagEl.setAttribute("stroke", "#f8fafc");
+            coralEl.style.opacity = bleachingPct >= 75 ? "0.45" : "0.85";
+          } else if (bleachingPct >= 15) {
+            brainEl.setAttribute("fill", "#f3a6b8");
+            stagEl.setAttribute("stroke", "#ffdce3");
+            coralEl.style.opacity = "1";
+          } else {
+            brainEl.setAttribute("fill", "#d95b75");
+            stagEl.setAttribute("stroke", "#ffb8c6");
+            coralEl.style.opacity = "1";
+          }
+
+          // Algae thrives when corals bleach (phase shift at >= 45%)
+          const algaeScale = 1 + Math.min(0.65, bleachingPct / 140);
+          algaeTuft.setAttribute("transform", `scale(${algaeScale})`);
+          algaeTuft.setAttribute("fill", bleachingPct >= 45 ? "#2ec4b6" : "#3fa69b");
+
+          // Count surviving guilds & update node states
+          let aliveCount = 0;
+          const totalCount = BENTHIC.length + SPECIES.length;
+
+          [...BENTHIC, ...SPECIES].forEach(n => {
+            const alive = isNodeAlive(n);
+            if (alive) aliveCount++;
+            const el = document.getElementById(`node-${n.id}`);
+            if (!el) return;
+
+            let opacity = alive ? 1.0 : 0.22;
+            let filter = alive ? "none" : "grayscale(95%)";
+
+            if (hoveredNode && hoveredNode !== n.id) {
+              const connected = LINKS.some(l =>
+                (l.source === hoveredNode && l.target === n.id) ||
+                (l.target === hoveredNode && l.source === n.id)
+              );
+              opacity = connected ? (alive ? 1.0 : 0.35) : 0.14;
+            }
+            el.style.opacity = opacity;
+            el.style.filter = filter;
+          });
+
+          // Update trophic links
+          let intactLinks = 0;
+          LINKS.forEach(lk => {
+            const line = document.getElementById(`link-${lk.id}`);
+            const sAlive = isNodeAlive(nodeMap[lk.source]);
+            const tAlive = isNodeAlive(nodeMap[lk.target]);
+            const linkAlive = sAlive && tAlive;
+            if (linkAlive) intactLinks++;
+
+            const isHovered = hoveredNode && (lk.source === hoveredNode || lk.target === hoveredNode);
+
+            if (!linkAlive) {
+              line.setAttribute("stroke", "#64748b");
+              line.setAttribute("stroke-opacity", "0.08");
+              line.setAttribute("stroke-width", "0.8");
+            } else if (isHovered) {
+              line.setAttribute("stroke", lk.isDirectBenthic ? "#ffb8c6" : "#e5be78");
+              line.setAttribute("stroke-opacity", "0.95");
+              line.setAttribute("stroke-width", "2.4");
+            } else {
+              line.setAttribute("stroke", lk.isDirectBenthic ? "#ffb8c6" : "#a8cde0");
+              line.setAttribute("stroke-opacity", hoveredNode ? "0.08" : (lk.isDirectBenthic ? "0.30" : "0.20"));
+              line.setAttribute("stroke-width", "1.2");
+            }
+          });
+
+          const webGuilds = Math.round((aliveCount / totalCount) * 241);
+          const linkPct = Math.round((intactLinks / LINKS.length) * 100);
+
+          document.getElementById("kpi-guilds").textContent = `${aliveCount} / ${totalCount} (~${webGuilds} / 241)`;
+          document.getElementById("kpi-links").textContent = `${linkPct}%`;
+          document.getElementById("hud-status-sub").textContent = `${aliveCount} of ${totalCount} guilds active (${webGuilds} total)`;
+
+          const statusTitle = document.getElementById("hud-status-title");
+          const narrative = document.getElementById("narrative-text");
+
+          if (bleachingPct === 0 && disabledNodes.size === 0) {
+            statusTitle.textContent = "Living Reef: 100% Connected";
+            statusTitle.style.color = "#3fa69b";
+            narrative.textContent = `0% Bleached (0.0 DHW): Healthy reef — calcifying corals and seagrasses anchor all 37 guilds (241 total).`;
+          } else if (bleachingPct < 30) {
+            statusTitle.textContent = `Early Thermal Stress: ${linkPct}% Connected`;
+            statusTitle.style.color = "#e5be78";
+            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Rising heat stresses symbiotic zooxanthellae; sensitive corals begin paling.`;
+          } else if (bleachingPct < 60) {
+            statusTitle.textContent = `Algal Phase Shift: ${linkPct}% Connected`;
+            statusTitle.style.color = "#ffb8c6";
+            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Stony corals bleach white; turf algae overgrows dead skeleton while corallivores decline.`;
+          } else if (bleachingPct < 85) {
+            statusTitle.textContent = `Severe Trophic Cascade: ${linkPct}% Connected`;
+            statusTitle.style.color = "#d95b75";
+            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Structural reef collapse severs benthic prey links, starving mid-trophic & apex predators.`;
+          } else {
+            statusTitle.textContent = `Reef Ecosystem Collapse: ${linkPct}% Connected`;
+            statusTitle.style.color = "#f87171";
+            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Algae-dominated rubble remains; complex Caribbean reef food web has collapsed.`;
+          }
+
+          document.querySelectorAll(".preset-btn").forEach(btn => {
+            btn.classList.toggle("active", Number(btn.dataset.val) === Number(bleachingPct));
+          });
+        }
+
+        function onSliderInput(val) {
+          bleachingPct = Number(val);
+          updateVisuals();
+        }
+
+        function setBleaching(val) {
+          bleachingPct = Number(val);
+          document.getElementById("bleach-slider").value = bleachingPct;
+          updateVisuals();
+        }
+
+        function toggleAutoPlay() {
+          const btn = document.getElementById("play-btn");
+          if (autoTimer) {
+            clearInterval(autoTimer);
+            autoTimer = null;
+            btn.textContent = "Play Auto-Cycle";
+          } else {
+            btn.textContent = "Pause Auto-Cycle";
+            autoTimer = setInterval(() => {
+              bleachingPct = bleachingPct >= 100 ? 0 : bleachingPct + 5;
+              document.getElementById("bleach-slider").value = bleachingPct;
+              updateVisuals();
+            }, 650);
+          }
+        }
+
+        function toggleLegend() {
+          const details = document.getElementById("legend-details");
+          const src = document.getElementById("legend-source");
+          const btn = document.getElementById("toggle-legend-btn");
+          const hidden = details.style.display === "none";
+          details.style.display = hidden ? "inline-flex" : "none";
+          src.style.display = hidden ? "block" : "none";
+          btn.textContent = hidden ? "Hide" : "Show";
+        }
+
+        initScene();
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html_code, height=715, scrolling=False)
+
 
 def simulate_reef(temp_c, ph_val, enso_freq, lanina_freq, turbidity, do_val, years=10):
     coral_cover = 65.0
     records = []
     for yr in range(1, years + 1):
-        is_el_nino = (yr % enso_freq == 0)
+        is_el_nino = yr % enso_freq == 0
         is_la_nina = (yr % lanina_freq == 0) and not is_el_nino
         effective_temp = temp_c + (1.35 if is_el_nino else (-0.85 if is_la_nina else 0.0))
         dhw = max(0.0, effective_temp - 28.2) * 4.6
@@ -445,10 +1290,27 @@ def simulate_reef(temp_c, ph_val, enso_freq, lanina_freq, turbidity, do_val, yea
             elif bleach_pct < 22.0:
                 coral_cover = min(90.0, coral_cover + 1.8 * boost)
 
-        fish_idx = min(100.0, max(5.0, (coral_cover * 0.95) + (do_val * 4.2) - (turb_stress * 2.2) - (bleach_pct * 0.15)))
-        event_label = "El Nino Heatwave" if is_el_nino else ("La Nina Cool Relief" if is_la_nina else "Baseline Ocean")
-        records.append({"year": yr, "temp": round(effective_temp, 1), "bleaching": round(bleach_pct, 1), "cover": round(coral_cover, 1), "fish": round(fish_idx, 0), "event": event_label})
+        fish_idx = min(
+            100.0,
+            max(5.0, (coral_cover * 0.95) + (do_val * 4.2) - (turb_stress * 2.2) - (bleach_pct * 0.15)),
+        )
+        event_label = (
+            "El Niño Heatwave"
+            if is_el_nino
+            else ("La Niña Cooling" if is_la_nina else "Baseline Ocean")
+        )
+        records.append(
+            {
+                "year": yr,
+                "temp": round(effective_temp, 1),
+                "bleaching": round(bleach_pct, 1),
+                "cover": round(coral_cover, 1),
+                "fish": round(fish_idx, 0),
+                "event": event_label,
+            }
+        )
     return records
+
 
 def render_reef_tank(
     height_px: int,
@@ -467,119 +1329,118 @@ def render_reef_tank(
     kpi_cards: list[tuple[str, str, str]],
     custom_js_logic: str,
 ):
-    quick_html = f'<div class="quick-row"><span class="quick-label">{quick_label}</span>' + "".join(
-        f'<button class="quick-btn" onclick="{fn}">{lbl}</button>' for lbl, fn in quick_buttons
-    ) + "</div>" if quick_buttons else ""
+    quick_html = (
+        f'<div class="quick-row"><span class="quick-label">{quick_label}</span>'
+        + "".join(f'<button class="quick-btn" onclick="{fn}">{lbl}</button>' for lbl, fn in quick_buttons)
+        + "</div>"
+        if quick_buttons
+        else ""
+    )
 
-    kpi_html = '<div class="live-kpi-grid">' + "".join(
-        f'<div class="live-kpi"><div class="live-kpi-lbl">{lbl}</div><div id="{kid}" class="live-kpi-val">{val}</div></div>'
-        for kid, lbl, val in kpi_cards
-    ) + "</div>" if kpi_cards else ""
+    kpi_html = (
+        '<div class="live-kpi-grid">'
+        + "".join(
+            f'<div class="live-kpi"><div class="live-kpi-lbl">{lbl}</div><div id="{kid}" class="live-kpi-val">{val}</div></div>'
+            for kid, lbl, val in kpi_cards
+        )
+        + "</div>"
+        if kpi_cards
+        else ""
+    )
 
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
-  @import url("https://fonts.googleapis.com/css2?family=Titan+One&family=Fredoka:wght@600;700&display=swap");
+  @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&display=swap");
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{ background: transparent; font-family: "Fredoka", sans-serif; color: #e0f2fe; overflow: hidden; }}
-  .ocean-wrapper {{ width: 100%; border-radius: 22px; overflow: hidden; box-shadow: 0 14px 40px rgba(0, 180, 216, 0.42); border: 3px solid rgba(0, 245, 212, 0.75); background: #020c1b; }}
-  .ocean-card {{ width: 100%; height: {tank_height_px}px; position: relative; overflow: hidden; }}
+  body {{ background: transparent; font-family: "Plus Jakarta Sans", sans-serif; color: #fdf6f0; overflow: hidden; }}
+  .ocean-wrapper {{ width: 100%; border-radius: 10px; overflow: hidden; border: 1px solid #2a69b0; background: #10488c; }}
+  .ocean-card {{ width: 100%; height: {tank_height_px}px; position: relative; overflow: hidden; background: #0c3c78; }}
   svg {{ display: block; width: 100%; height: 100%; }}
-  @keyframes swayTentacles {{ 0%, 100% {{ transform: rotate(0deg); }} 50% {{ transform: rotate(4.5deg); }} }}
-  @keyframes riseBubble {{ 0% {{ transform: translate3d(0, 0, 0); opacity: 0; }} 15% {{ opacity: 0.95; }} 85% {{ opacity: 0.85; }} 100% {{ transform: translate3d(18px, -430px, 0); opacity: 0; }} }}
-  @keyframes riseBubble2 {{ 0% {{ transform: translate3d(0, 0, 0); opacity: 0; }} 20% {{ opacity: 0.98; }} 80% {{ opacity: 0.78; }} 100% {{ transform: translate3d(-20px, -430px, 0); opacity: 0; }} }}
-  @keyframes swimClownfish {{ 0% {{ transform: translate3d(-90px, 0, 0); }} 50% {{ transform: translate3d(520px, -18px, 0); }} 100% {{ transform: translate3d(1100px, 8px, 0); }} }}
-  @keyframes swimBlueTang {{ 0% {{ transform: translate3d(1100px, 0, 0) scaleX(-1); }} 50% {{ transform: translate3d(550px, 16px, 0) scaleX(-1); }} 100% {{ transform: translate3d(-90px, -10px, 0) scaleX(-1); }} }}
-  @keyframes swimYellowFish {{ 0% {{ transform: translate3d(-60px, 0, 0); }} 50% {{ transform: translate3d(480px, 12px, 0); }} 100% {{ transform: translate3d(1080px, -6px, 0); }} }}
-  @keyframes shimmer {{ 0%, 100% {{ opacity: 0.24; }} 50% {{ opacity: 0.44; }} }}
-  .anemone-1 {{ transform-origin: 640px 430px; animation: swayTentacles 3.8s ease-in-out infinite; }}
-  .b1 {{ animation: riseBubble 4.2s ease-in infinite; }}
-  .b2 {{ animation: riseBubble2 5.3s ease-in infinite 1.2s; }}
-  .b3 {{ animation: riseBubble 3.9s ease-in infinite 2.5s; }}
-  .b4 {{ animation: riseBubble2 4.8s ease-in infinite 0.6s; }}
-  .fish-1 {{ animation: swimClownfish 16s linear infinite; will-change: transform; }}
-  .fish-2 {{ animation: swimBlueTang 20s linear infinite 4s; will-change: transform; }}
-  .fish-3 {{ animation: swimYellowFish 14s linear infinite 8s; will-change: transform; }}
-  .caustic {{ animation: shimmer 4s ease-in-out infinite; }}
-  .coral-part {{ transition: fill 1.15s ease, stroke 1.15s ease; }}
-  .hud {{ position: absolute; top: 16px; left: 18px; background: rgba(3, 20, 42, 0.97); border: 2.5px solid rgba(0, 245, 212, 0.78); border-radius: 16px; padding: 12px 18px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); min-width: 340px; }}
-  .hud-title {{ font-family: "Titan One", cursive; font-size: 1.3rem; color: #00f5d4; letter-spacing: 0.4px; }}
-  .hud-sub {{ font-size: 0.94rem; font-weight: 700; color: #ffffff; margin-top: 2px; }}
-  .hud-gauge-bar {{ width: 100%; height: 10px; background: rgba(255, 255, 255, 0.22); border-radius: 10px; margin-top: 8px; overflow: hidden; }}
-  .hud-gauge-fill {{ height: 100%; background: #00f5d4; border-radius: 10px; transition: width 0.8s ease, background 0.8s ease; }}
-  .hud-status {{ font-size: 0.84rem; font-weight: 700; color: #a5f3fc; margin-top: 5px; display: inline-block; }}
-  .controls-bar {{ background: rgba(4, 26, 50, 0.99); padding: 14px 20px; border-top: 2.5px solid rgba(0, 245, 212, 0.58); display: flex; flex-direction: column; gap: 10px; }}
-  .slider-row {{ display: flex; align-items: center; gap: 16px; }}
-  .play-btn {{ background: linear-gradient(135deg, #00f5d4 0%, #00b4d8 100%); color: #031527; font-family: "Titan One", cursive; font-size: 0.96rem; padding: 8px 20px; border-radius: 20px; border: none; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 245, 212, 0.45); transition: transform 0.15s ease, background 0.2s ease; flex-shrink: 0; min-width: 175px; }}
-  .play-btn:hover {{ transform: scale(1.04); }}
-  .timeline-slider {{ flex-grow: 1; -webkit-appearance: none; height: 12px; border-radius: 8px; background: rgba(255, 255, 255, 0.28); outline: none; cursor: pointer; }}
-  .timeline-slider::-webkit-slider-thumb {{ -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #00f5d4; border: 3px solid #ffffff; cursor: pointer; box-shadow: 0 0 12px rgba(0, 245, 212, 0.85); }}
-  .year-display {{ font-family: "Titan One", cursive; font-size: 1.38rem; color: #ffd166; min-width: 72px; text-align: right; }}
-  .quick-row {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
-  .quick-label {{ font-size: 0.86rem; font-weight: 700; color: #7dd3fc; margin-right: 4px; }}
-  .quick-btn {{ background: rgba(8, 42, 78, 0.98); border: 1.5px solid rgba(0, 245, 212, 0.55); color: #e0f2fe; font-family: "Fredoka", sans-serif; font-size: 0.84rem; font-weight: 700; padding: 4px 12px; border-radius: 12px; cursor: pointer; transition: all 0.15s ease; }}
-  .quick-btn:hover {{ background: rgba(0, 245, 212, 0.34); border-color: #00f5d4; color: #ffffff; transform: translateY(-1px); }}
-  .live-kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 2px; }}
-  .live-kpi {{ background: rgba(8, 42, 78, 0.98); border: 1.5px solid rgba(0, 245, 212, 0.52); border-radius: 12px; padding: 8px 12px; }}
-  .live-kpi-lbl {{ font-size: 0.74rem; text-transform: uppercase; color: #7dd3fc; font-weight: 700; }}
-  .live-kpi-val {{ font-family: "Titan One", cursive; font-size: 1.24rem; color: #00f5d4; margin-top: 2px; }}
+  @keyframes swayTentacles {{ 0%, 100% {{ transform: rotate(0deg); }} 50% {{ transform: rotate(3.2deg); }} }}
+  @keyframes riseBubble {{ 0% {{ transform: translate3d(0, 0, 0); opacity: 0; }} 20% {{ opacity: 0.65; }} 85% {{ opacity: 0.55; }} 100% {{ transform: translate3d(12px, -420px, 0); opacity: 0; }} }}
+  @keyframes swimClownfish {{ 0% {{ transform: translate3d(-90px, 0, 0); }} 50% {{ transform: translate3d(520px, -12px, 0); }} 100% {{ transform: translate3d(1100px, 6px, 0); }} }}
+  @keyframes swimBlueTang {{ 0% {{ transform: translate3d(1100px, 0, 0) scaleX(-1); }} 50% {{ transform: translate3d(550px, 12px, 0) scaleX(-1); }} 100% {{ transform: translate3d(-90px, -6px, 0) scaleX(-1); }} }}
+  @keyframes swimYellowFish {{ 0% {{ transform: translate3d(-60px, 0, 0); }} 50% {{ transform: translate3d(480px, 9px, 0); }} 100% {{ transform: translate3d(1080px, -4px, 0); }} }}
+  .anemone-1 {{ transform-origin: 640px 430px; animation: swayTentacles 4.5s ease-in-out infinite; }}
+  .b1 {{ animation: riseBubble 5s ease-in infinite; }}
+  .b2 {{ animation: riseBubble 6s ease-in infinite 1.5s; }}
+  .b3 {{ animation: riseBubble 4.6s ease-in infinite 2.7s; }}
+  .fish-1 {{ animation: swimClownfish 19s linear infinite; }}
+  .fish-2 {{ animation: swimBlueTang 23s linear infinite 4s; }}
+  .fish-3 {{ animation: swimYellowFish 17s linear infinite 8s; }}
+  .coral-part {{ transition: fill 0.9s ease, stroke 0.9s ease; }}
+  .hud {{ position: absolute; top: 14px; left: 16px; background: rgba(9, 44, 89, 0.92); border: 1px solid #2a69b0; border-radius: 10px; padding: 10px 15px; min-width: 320px; }}
+  .hud-title {{ font-size: 1.02rem; font-weight: 800; color: #fdf6f0; }}
+  .hud-sub {{ font-size: 0.84rem; font-weight: 500; color: #b8d4f0; margin-top: 2px; }}
+  .hud-gauge-bar {{ width: 100%; height: 7px; background: rgba(255, 255, 255, 0.16); border-radius: 4px; margin-top: 7px; overflow: hidden; }}
+  .hud-gauge-fill {{ height: 100%; background: #3fa69b; border-radius: 4px; transition: width 0.6s ease, background 0.6s ease; }}
+  .hud-status {{ font-size: 0.78rem; font-weight: 600; color: #8be0d6; margin-top: 4px; display: inline-block; }}
+  .controls-bar {{ background: #10488c; padding: 11px 16px; border-top: 1px solid #2a69b0; display: flex; flex-direction: column; gap: 8px; }}
+  .slider-row {{ display: flex; align-items: center; gap: 12px; }}
+  .play-btn {{ background: #ffb8c6; color: #092c59; font-family: "Plus Jakarta Sans", sans-serif; font-weight: 800; font-size: 0.84rem; padding: 6px 14px; border-radius: 8px; border: none; cursor: pointer; flex-shrink: 0; min-width: 155px; }}
+  .play-btn:hover {{ background: #ffcdd7; }}
+  .timeline-slider {{ flex-grow: 1; -webkit-appearance: none; height: 8px; border-radius: 4px; background: #092c59; outline: none; cursor: pointer; }}
+  .timeline-slider::-webkit-slider-thumb {{ -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #ffb8c6; border: 2px solid #fdf6f0; cursor: pointer; }}
+  .year-display {{ font-weight: 800; font-size: 1.08rem; color: #e5be78; min-width: 64px; text-align: right; }}
+  .quick-row {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
+  .quick-label {{ font-size: 0.78rem; font-weight: 700; color: #b8d4f0; margin-right: 4px; }}
+  .quick-btn {{ background: #092c59; border: 1px solid #2a69b0; color: #fdf6f0; font-family: "Plus Jakarta Sans", sans-serif; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 6px; cursor: pointer; }}
+  .quick-btn:hover {{ background: #1659a8; border-color: #ffb8c6; }}
+  .live-kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }}
+  .live-kpi {{ background: #092c59; border: 1px solid #2a69b0; border-radius: 8px; padding: 7px 10px; }}
+  .live-kpi-lbl {{ font-size: 0.68rem; text-transform: uppercase; color: #b8d4f0; font-weight: 700; }}
+  .live-kpi-val {{ font-weight: 800; font-size: 1.02rem; color: #fdf6f0; margin-top: 1px; }}
 </style></head>
 <body>
 <div class="ocean-wrapper">
   <div class="ocean-card">
     <svg viewBox="0 0 1000 450" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="oceanGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#00b4d8"/><stop offset="60%" stop-color="#023e8a"/><stop offset="100%" stop-color="#010814"/></linearGradient>
-        <linearGradient id="sunbeamGrad" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="50%" stop-color="#e0f2fe" stop-opacity="0.12"/><stop offset="100%" stop-color="#023e8a" stop-opacity="0"/></linearGradient>
-        <linearGradient id="floorGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#143454"/><stop offset="100%" stop-color="#071728"/></linearGradient>
-      </defs>
-      <rect width="1000" height="450" fill="url(#oceanGrad)" />
-      <polygon class="caustic" points="140,0 280,0 380,450 180,450" fill="url(#sunbeamGrad)" />
-      <polygon class="caustic" points="420,0 560,0 700,450 500,450" fill="url(#sunbeamGrad)" style="animation-delay:1.5s;" />
-      <polygon class="caustic" points="720,0 840,0 960,450 800,450" fill="url(#sunbeamGrad)" style="animation-delay:2.8s;" />
-      <path d="M 0 370 Q 250 320 500 355 T 1000 345 L 1000 450 L 0 450 Z" fill="#061c33" opacity="0.98" />
-      <path d="M 0 392 Q 230 362 470 387 T 1000 377 L 1000 450 L 0 450 Z" fill="url(#floorGrad)" />
-      <ellipse cx="300" cy="412" rx="45" ry="15" fill="#082038" /><ellipse cx="580" cy="420" rx="70" ry="19" fill="#06182c" /><ellipse cx="850" cy="414" rx="60" ry="17" fill="#071b30" />
-      <g transform="translate(290, 405) scale(0.72)"><polygon points="0,-18 5,-5 18,-4 8,5 11,18 0,10 -11,18 -8,5 -18,-4 -5,-5" fill="#ff7b00" stroke="#ffd166" stroke-width="1.5" /></g>
+      <rect width="1000" height="450" fill="#14529e" />
+      <rect y="150" width="1000" height="160" fill="#0c3c78" />
+      <rect y="310" width="1000" height="140" fill="#092c59" />
+      <path d="M 0 372 Q 250 326 500 356 T 1000 346 L 1000 450 L 0 450 Z" fill="#072245" />
+      <path d="M 0 392 Q 230 364 470 388 T 1000 378 L 1000 450 L 0 450 Z" fill="#cbb682" />
+      <ellipse cx="300" cy="412" rx="45" ry="13" fill="#b5a06d" /><ellipse cx="580" cy="420" rx="70" ry="16" fill="#b5a06d" /><ellipse cx="850" cy="414" rx="60" ry="14" fill="#b5a06d" />
       <g id="staghorn">
-        <path id="c-staghorn" class="coral-part" d="M 130 412 Q 135 332 120 272 Q 115 222 95 172 Q 90 152 85 142 Q 96 147 106 167 Q 128 217 135 267 Q 150 217 168 162 Q 178 122 185 102 Q 195 107 195 130 Q 190 167 174 227 Q 196 207 224 177 Q 244 157 255 147 Q 257 157 250 172 Q 228 212 196 257 Q 185 327 180 412 Z" fill="#ff1493" />
-        <path id="c-staghorn-b1" class="coral-part" d="M 138 282 Q 85 247 65 212 Q 60 202 70 204 Q 85 220 132 252 Z" fill="#ff1493" />
-        <path id="c-staghorn-b2" class="coral-part" d="M 174 262 Q 222 237 250 217 Q 257 212 255 220 Q 238 242 180 282 Z" fill="#ff1493" />
-        <circle id="c-stip-1" class="coral-part" cx="85" cy="142" r="5" fill="#ffe600" /><circle id="c-stip-2" class="coral-part" cx="185" cy="102" r="5.5" fill="#ffe600" /><circle id="c-stip-3" class="coral-part" cx="255" cy="147" r="5" fill="#ffe600" /><circle id="c-stip-4" class="coral-part" cx="65" cy="207" r="4.5" fill="#ffe600" />
+        <path id="c-staghorn" class="coral-part" d="M 130 412 Q 135 332 120 272 Q 115 222 95 172 Q 90 152 85 142 Q 96 147 106 167 Q 128 217 135 267 Q 150 217 168 162 Q 178 122 185 102 Q 195 107 195 130 Q 190 167 174 227 Q 196 207 224 177 Q 244 157 255 147 Q 257 157 250 172 Q 228 212 196 257 Q 185 327 180 412 Z" fill="#d95b75" />
+        <path id="c-staghorn-b1" class="coral-part" d="M 138 282 Q 85 247 65 212 Q 60 202 70 204 Q 85 220 132 252 Z" fill="#d95b75" />
+        <path id="c-staghorn-b2" class="coral-part" d="M 174 262 Q 222 237 250 217 Q 257 212 255 220 Q 238 242 180 282 Z" fill="#d95b75" />
+        <circle id="c-stip-1" class="coral-part" cx="85" cy="142" r="5" fill="#ffb8c6" /><circle id="c-stip-2" class="coral-part" cx="185" cy="102" r="5.5" fill="#ffb8c6" /><circle id="c-stip-3" class="coral-part" cx="255" cy="147" r="5" fill="#ffb8c6" /><circle id="c-stip-4" class="coral-part" cx="65" cy="207" r="4.5" fill="#ffb8c6" />
       </g>
       <g id="brain">
-        <path id="c-brain" class="coral-part" d="M 280 412 C 275 352, 305 292, 365 292 C 425 292, 455 352, 450 412 Z" fill="#ffb703" />
-        <path id="c-bridge-1" class="coral-part" d="M 320 397 Q 308 357 336 340 Q 364 324 352 364 Q 346 386 362 397" stroke="#fb8500" stroke-width="5" fill="none" stroke-linecap="round" />
-        <path id="c-bridge-2" class="coral-part" d="M 364 397 Q 376 352 392 330 Q 414 314 404 354 Q 398 382 420 397" stroke="#fb8500" stroke-width="5" fill="none" stroke-linecap="round" />
-        <path id="c-bridge-3" class="coral-part" d="M 336 324 Q 365 304 392 317" stroke="#fb8500" stroke-width="4.5" fill="none" stroke-linecap="round" />
-        <path id="c-bridge-4" class="coral-part" d="M 296 392 Q 290 370 308 352" stroke="#fb8500" stroke-width="4.5" fill="none" stroke-linecap="round" />
+        <path id="c-brain" class="coral-part" d="M 280 412 C 275 352, 305 292, 365 292 C 425 292, 455 352, 450 412 Z" fill="#e5be78" />
+        <path id="c-bridge-1" class="coral-part" d="M 320 397 Q 308 357 336 340 Q 364 324 352 364 Q 346 386 362 397" stroke="#9c7838" stroke-width="5" fill="none" stroke-linecap="round" />
+        <path id="c-bridge-2" class="coral-part" d="M 364 397 Q 376 352 392 330 Q 414 314 404 354 Q 398 382 420 397" stroke="#9c7838" stroke-width="5" fill="none" stroke-linecap="round" />
+        <path id="c-bridge-3" class="coral-part" d="M 336 324 Q 365 304 392 317" stroke="#9c7838" stroke-width="4.5" fill="none" stroke-linecap="round" />
+        <path id="c-bridge-4" class="coral-part" d="M 296 392 Q 290 370 308 352" stroke="#9c7838" stroke-width="4.5" fill="none" stroke-linecap="round" />
       </g>
       <g id="tubes">
-        <path id="c-tube-1" class="coral-part" d="M 470 422 L 476 347 Q 487 341 498 347 L 504 422 Z" fill="#f72585" />
-        <ellipse id="c-ttip-1" class="coral-part" cx="487" cy="347" rx="11" ry="4.5" fill="#ffe600" /><ellipse cx="487" cy="347" rx="6.5" ry="2.8" fill="#030b14" />
-        <path id="c-tube-2" class="coral-part" d="M 498 422 L 506 362 Q 517 357 528 362 L 535 422 Z" fill="#f72585" opacity="0.98" />
-        <ellipse id="c-ttip-2" class="coral-part" cx="517" cy="362" rx="10" ry="4" fill="#ffe600" /><ellipse cx="517" cy="362" rx="6" ry="2.2" fill="#030b14" />
+        <path id="c-tube-1" class="coral-part" d="M 470 422 L 476 347 Q 487 341 498 347 L 504 422 Z" fill="#ffb8c6" />
+        <ellipse id="c-ttip-1" class="coral-part" cx="487" cy="347" rx="11" ry="4.5" fill="#e5be78" /><ellipse cx="487" cy="347" rx="6.5" ry="2.8" fill="#092c59" />
+        <path id="c-tube-2" class="coral-part" d="M 498 422 L 506 362 Q 517 357 528 362 L 535 422 Z" fill="#ffb8c6" />
+        <ellipse id="c-ttip-2" class="coral-part" cx="517" cy="362" rx="10" ry="4" fill="#e5be78" /><ellipse cx="517" cy="362" rx="6" ry="2.2" fill="#092c59" />
       </g>
       <g class="anemone-1">
-        <path id="c-ane-1" class="coral-part" d="M 610 422 Q 598 362 580 307 Q 568 268 562 242 Q 571 248 580 274 Q 604 330 622 422 Z" fill="#00f5d4" />
-        <path id="c-ane-2" class="coral-part" d="M 622 422 Q 628 352 634 284 Q 640 234 646 202 Q 653 212 652 244 Q 646 317 640 422 Z" fill="#00f5d4" />
-        <path id="c-ane-3" class="coral-part" d="M 634 422 Q 656 357 678 302 Q 700 252 716 224 Q 719 238 700 274 Q 672 340 650 422 Z" fill="#00f5d4" />
-        <path id="c-ane-4" class="coral-part" d="M 616 422 Q 588 372 554 328 Q 538 306 526 294 Q 540 300 560 322 Q 594 367 628 422 Z" fill="#00f5d4" opacity="0.95" />
-        <circle id="c-ane-tip-1" class="coral-part" cx="562" cy="242" r="5.5" fill="#70e000" /><circle id="c-ane-tip-2" class="coral-part" cx="646" cy="202" r="6" fill="#70e000" /><circle id="c-ane-tip-3" class="coral-part" cx="716" cy="224" r="5.5" fill="#70e000" /><circle id="c-ane-tip-4" class="coral-part" cx="526" cy="294" r="5" fill="#70e000" />
+        <path id="c-ane-1" class="coral-part" d="M 610 422 Q 598 362 580 307 Q 568 268 562 242 Q 571 248 580 274 Q 604 330 622 422 Z" fill="#3fa69b" />
+        <path id="c-ane-2" class="coral-part" d="M 622 422 Q 628 352 634 284 Q 640 234 646 202 Q 653 212 652 244 Q 646 317 640 422 Z" fill="#3fa69b" />
+        <path id="c-ane-3" class="coral-part" d="M 634 422 Q 656 357 678 302 Q 700 252 716 224 Q 719 238 700 274 Q 672 340 650 422 Z" fill="#3fa69b" />
+        <path id="c-ane-4" class="coral-part" d="M 616 422 Q 588 372 554 328 Q 538 306 526 294 Q 540 300 560 322 Q 594 367 628 422 Z" fill="#3fa69b" />
+        <circle id="c-ane-tip-1" class="coral-part" cx="562" cy="242" r="5.5" fill="#99f6e4" /><circle id="c-ane-tip-2" class="coral-part" cx="646" cy="202" r="6" fill="#99f6e4" /><circle id="c-ane-tip-3" class="coral-part" cx="716" cy="224" r="5.5" fill="#99f6e4" /><circle id="c-ane-tip-4" class="coral-part" cx="526" cy="294" r="5" fill="#99f6e4" />
       </g>
       <g id="plate">
-        <ellipse id="c-plate-1" class="coral-part" cx="850" cy="397" rx="95" ry="20" fill="#9d4edd" /><ellipse id="c-plate-rim-1" class="coral-part" cx="850" cy="393" rx="88" ry="15" fill="#00f5d4" opacity="0.82" />
-        <path d="M 830 397 L 845 342 L 868 342 L 858 397 Z" fill="#081d33" />
-        <ellipse id="c-plate-2" class="coral-part" cx="840" cy="342" rx="80" ry="18" fill="#9d4edd" /><ellipse id="c-plate-rim-2" class="coral-part" cx="840" cy="338" rx="72" ry="13" fill="#00f5d4" opacity="0.88" />
-        <path d="M 840 342 L 856 287 L 874 287 L 858 342 Z" fill="#081d33" />
-        <ellipse id="c-plate-3" class="coral-part" cx="862" cy="287" rx="62" ry="15" fill="#9d4edd" /><ellipse id="c-plate-rim-3" class="coral-part" cx="862" cy="283" rx="54" ry="11" fill="#00f5d4" opacity="0.94" />
+        <ellipse id="c-plate-1" class="coral-part" cx="850" cy="397" rx="95" ry="20" fill="#74c2e1" /><ellipse id="c-plate-rim-1" class="coral-part" cx="850" cy="393" rx="88" ry="15" fill="#b8d4f0" />
+        <path d="M 830 397 L 845 342 L 868 342 L 858 397 Z" fill="#1e5fa8" />
+        <ellipse id="c-plate-2" class="coral-part" cx="840" cy="342" rx="80" ry="18" fill="#74c2e1" /><ellipse id="c-plate-rim-2" class="coral-part" cx="840" cy="338" rx="72" ry="13" fill="#b8d4f0" />
+        <path d="M 840 342 L 856 287 L 874 287 L 858 342 Z" fill="#1e5fa8" />
+        <ellipse id="c-plate-3" class="coral-part" cx="862" cy="287" rx="62" ry="15" fill="#74c2e1" /><ellipse id="c-plate-rim-3" class="coral-part" cx="862" cy="283" rx="54" ry="11" fill="#b8d4f0" />
       </g>
-      <g id="fish-group" opacity="1.0" style="transition: opacity 1.1s ease;">
-        <g class="fish-1"><g transform="translate(0, 145)"><ellipse cx="32" cy="0" rx="28" ry="16" fill="#ff7700" /><path d="M 23 -15 C 21 -4 21 4 23 15 L 28 14 C 26 3 26 -3 28 -14 Z" fill="#ffffff" /><path d="M 38 -13 C 36 -3 36 3 38 13 L 42 11 C 40 2 40 -2 42 -11 Z" fill="#ffffff" /><polygon points="6,0 -10,-12 -8,0 -10,12" fill="#ff7700" /><circle cx="49" cy="-4" r="3.2" fill="#ffffff" /><circle cx="50" cy="-4" r="1.6" fill="#000000" /></g></g>
-        <g class="fish-2"><g transform="translate(0, 205)"><ellipse cx="34" cy="0" rx="30" ry="18" fill="#0077b6" /><polygon points="6,0 -12,-14 -9,0 -12,14" fill="#ffd166" /><path d="M 22 -7 Q 33 -16 44 -9 Z" fill="#ffd166" /><circle cx="51" cy="-4" r="3.2" fill="#ffffff" /><circle cx="52" cy="-4" r="1.6" fill="#000000" /></g></g>
-        <g class="fish-3"><g transform="translate(0, 82)"><polygon points="12,0 36,-22 48,0 36,22" fill="#ffe600" /><polygon points="12,0 -4,-10 -2,0 -4,10" fill="#ffb703" /><line x1="42" y1="-18" x2="42" y2="18" stroke="#000814" stroke-width="3" /><circle cx="45" cy="-4" r="2.8" fill="#ffffff" /><circle cx="46" cy="-4" r="1.4" fill="#000000" /></g></g>
+      <g id="fish-group" opacity="1.0" style="transition: opacity 0.9s ease;">
+        <g class="fish-1"><g transform="translate(0, 145)"><ellipse cx="32" cy="0" rx="28" ry="16" fill="#ffb8c6" /><path d="M 23 -15 C 21 -4 21 4 23 15 L 28 14 C 26 3 26 -3 28 -14 Z" fill="#fdf6f0" /><path d="M 38 -13 C 36 -3 36 3 38 13 L 42 11 C 40 2 40 -2 42 -11 Z" fill="#fdf6f0" /><polygon points="6,0 -10,-12 -8,0 -10,12" fill="#d95b75" /><circle cx="49" cy="-4" r="3" fill="#fdf6f0" /><circle cx="50" cy="-4" r="1.5" fill="#092c59" /></g></g>
+        <g class="fish-2"><g transform="translate(0, 205)"><ellipse cx="34" cy="0" rx="30" ry="18" fill="#74c2e1" /><polygon points="6,0 -12,-14 -9,0 -12,14" fill="#e5be78" /><path d="M 22 -7 Q 33 -16 44 -9 Z" fill="#e5be78" /><circle cx="51" cy="-4" r="3" fill="#fdf6f0" /><circle cx="52" cy="-4" r="1.5" fill="#092c59" /></g></g>
+        <g class="fish-3"><g transform="translate(0, 82)"><polygon points="12,0 36,-22 48,0 36,22" fill="#e5be78" /><polygon points="12,0 -4,-10 -2,0 -4,10" fill="#ffb8c6" /><line x1="42" y1="-18" x2="42" y2="18" stroke="#092c59" stroke-width="3" /><circle cx="45" cy="-4" r="2.6" fill="#fdf6f0" /><circle cx="46" cy="-4" r="1.3" fill="#092c59" /></g></g>
       </g>
-      <g fill="#caf0f8" opacity="0.94">
-        <circle cx="170" cy="395" r="4.5" class="b1" /><circle cx="360" cy="375" r="5.5" class="b2" /><circle cx="500" cy="390" r="4" class="b3" /><circle cx="660" cy="398" r="5" class="b4" /><circle cx="860" cy="370" r="4" class="b2" />
+      <g fill="#b8d4f0" opacity="0.75">
+        <circle cx="170" cy="395" r="4" class="b1" /><circle cx="360" cy="375" r="5" class="b2" /><circle cx="500" cy="390" r="3.8" class="b3" /><circle cx="660" cy="398" r="4.5" class="b1" /><circle cx="860" cy="370" r="4" class="b2" />
       </g>
     </svg>
     <div class="hud">
@@ -609,15 +1470,15 @@ def render_reef_tank(
   }}
   function paintReefColors(v) {{
     const setFill = (ids, col) => ids.forEach(id => document.getElementById(id).setAttribute("fill", col));
-    setFill(["c-staghorn", "c-staghorn-b1", "c-staghorn-b2"], interpColor(v, "#ff1493", "#f8fafc", "#443932"));
-    setFill(["c-stip-1", "c-stip-2", "c-stip-3", "c-stip-4", "c-ttip-1", "c-ttip-2"], interpColor(v, "#ffe600", "#ffffff", "#2b2a26"));
-    setFill(["c-brain"], interpColor(v, "#ffb703", "#f1f5f9", "#3b3a2e"));
-    ["c-bridge-1", "c-bridge-2", "c-bridge-3", "c-bridge-4"].forEach(id => document.getElementById(id).setAttribute("stroke", interpColor(v, "#fb8500", "#e2e8f0", "#24251e")));
-    setFill(["c-tube-1", "c-tube-2"], interpColor(v, "#f72585", "#fdfbf7", "#2a2a2a"));
-    setFill(["c-ane-1", "c-ane-2", "c-ane-3", "c-ane-4"], interpColor(v, "#00f5d4", "#e2e8f0", "#2b382a"));
-    setFill(["c-ane-tip-1", "c-ane-tip-2", "c-ane-tip-3", "c-ane-tip-4"], interpColor(v, "#70e000", "#ffffff", "#1e291d"));
-    setFill(["c-plate-1", "c-plate-2", "c-plate-3"], interpColor(v, "#9d4edd", "#ffffff", "#323538"));
-    setFill(["c-plate-rim-1", "c-plate-rim-2", "c-plate-rim-3"], interpColor(v, "#00f5d4", "#e2e8f0", "#252729"));
+    setFill(["c-staghorn", "c-staghorn-b1", "c-staghorn-b2"], interpColor(v, "#d95b75", "#fdf6f0", "#52525b"));
+    setFill(["c-stip-1", "c-stip-2", "c-stip-3", "c-stip-4", "c-ttip-1", "c-ttip-2"], interpColor(v, "#ffb8c6", "#ffffff", "#3f3f46"));
+    setFill(["c-brain"], interpColor(v, "#e5be78", "#fdf6f0", "#52525b"));
+    ["c-bridge-1", "c-bridge-2", "c-bridge-3", "c-bridge-4"].forEach(id => document.getElementById(id).setAttribute("stroke", interpColor(v, "#9c7838", "#cbd5e1", "#3f3f46")));
+    setFill(["c-tube-1", "c-tube-2"], interpColor(v, "#ffb8c6", "#fdf6f0", "#52525b"));
+    setFill(["c-ane-1", "c-ane-2", "c-ane-3", "c-ane-4"], interpColor(v, "#3fa69b", "#fdf6f0", "#52525b"));
+    setFill(["c-ane-tip-1", "c-ane-tip-2", "c-ane-tip-3", "c-ane-tip-4"], interpColor(v, "#99f6e4", "#ffffff", "#27272a"));
+    setFill(["c-plate-1", "c-plate-2", "c-plate-3"], interpColor(v, "#74c2e1", "#fdf6f0", "#52525b"));
+    setFill(["c-plate-rim-1", "c-plate-rim-2", "c-plate-rim-3"], interpColor(v, "#b8d4f0", "#e2e8f0", "#3f3f46"));
     document.getElementById("fish-group").style.opacity = Math.max(0.14, 1 - (v / 85));
   }}
   {custom_js_logic}
@@ -625,599 +1486,1358 @@ def render_reef_tank(
 </body></html>"""
     components.html(html, height=height_px)
 
+
 # ------------------------------------------------------------------------------
-# LOAD DATA & HERO HEADER
+# 7 VISUALIZATIONS ALIGNED WITH GROUP OUTLINE + INTERACTIVE ANIMATION PAGE
 # ------------------------------------------------------------------------------
-df_global, df_regional, df_climate = load_all_datasets()
 
-st.markdown("""
-<div class="hero-banner">
-    <div class="fun-pill">Interactive Ocean &amp; Reef Expedition (1980–2026)</div>
-    <h1>Global &amp; Regional Coral Reef Bleaching Explorer</h1>
-    <p style="color:#bae6fd;font-size:1.12rem;margin:4px 0 0 0;font-weight:700;">
-        Dive beneath the waves to explore how ocean heatwaves, El Niño &amp; La Niña cycles, and seawater chemistry shape coral reefs—then take the controls in our live Reef Simulator!
-    </p>
-</div>
-""", unsafe_allow_html=True)
+# VIS 1 (Malvi): Where are coral reefs located? (3D Globe + Latitudinal Reef Belt)
+# VIS 1 (Malvi): Where warm-water coral reefs grow (Aligned with Presentation Slide 1)
+def render_vis_01_malvi(df_global: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 1 — Where Warm-Water Coral Reefs Grow",
+        "Where Warm-Water Coral Reefs Grow: 4 Key Reef Systems",
+    )
+    if df_global is None:
+        st.warning("Dataset global_bleaching_environmental.csv not found.")
+        return
 
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("Global Reef Surveys", f"{len(df_global):,}" if df_global is not None else "Missing", "1980–2020 Global Archive")
-m2.metric("Regional Sensor Records", f"{len(df_regional):,}" if df_regional is not None else "Missing", "2000–2026 High-Res Sensors")
-m3.metric("Ocean Climate Logs", f"{len(df_climate):,}" if df_climate is not None else "Missing", "2015–2023 SST & pH Logs")
-m4.metric("Countries Monitored", f"{df_global['Country_Name'].nunique()}" if df_global is not None else "Missing", "Across 5 Tropical Basins")
+    # 4 Callout regions matching Presentation Slide 1 (1 to 4)
+    SLIDE_REGIONS = {
+        "Overall Key Reef Systems": {
+            "num": "All",
+            "title": "Warm-Water Coral Reefs",
+            "desc": "Warm water supports reef growth. Clear, shallow water lets sunlight reach the algae that feed many corals. Bleaching focus: Excess heat can make warm-water corals lose the algae that nourish them.",
+            "rot": dict(lon=115, lat=0),
+        },
+        "1. Mesoamerican Reef": {
+            "num": "1",
+            "title": "1. Mesoamerican Reef",
+            "desc": "Runs along four Caribbean coasts, from Mexico to Honduras.",
+            "rot": dict(lon=-86, lat=18),
+        },
+        "2. Red Sea reefs": {
+            "num": "2",
+            "title": "2. Red Sea reefs",
+            "desc": "Some northern reefs have shown unusually high heat tolerance.",
+            "rot": dict(lon=38, lat=21),
+        },
+        "3. Coral Triangle": {
+            "num": "3",
+            "title": "3. Coral Triangle",
+            "desc": "Home to about three-quarters of the world's reef-building coral species.",
+            "rot": dict(lon=126, lat=-2),
+        },
+        "4. Great Barrier Reef": {
+            "num": "4",
+            "title": "4. Great Barrier Reef",
+            "desc": "The world's largest reef system spans 2,300 km off northeast Australia.",
+            "rot": dict(lon=147, lat=-18),
+        },
+    }
 
-nav_items = [
-    ("#glossary", "00", "Reef Decoder & Key Metrics"),
-    ("#sec-1", "01", "Yearly Decline & El Niño Pulses"),
-    ("#sec-2", "02", "Heat Dose: DHW & Hotspots"),
-    ("#sec-3", "03", "SST vs. Ocean pH Density"),
-    ("#sec-4", "04", "Global Hotspot Circular Globe"),
-    ("#sec-5", "05", "Depth, Waves & Peak Months"),
-    ("#sec-6", "06", "Top Bleaching Stressors"),
-    ("#sec-7", "07", "Heatwave Ecosystem Pathways"),
-    ("#sec-8", "08", "Animated Underwater Reef"),
-    ("#sec-9", "09", "Play with the Coral Reef!"),
-]
-st.markdown('<div class="nav-bar">' + "".join(f'<a class="nav-item" href="{h}"><span class="nav-num">{n}</span>{t}</a>' for h, n, t in nav_items) + '</div>', unsafe_allow_html=True)
+    selected_focus = st.selectbox(
+        "Focus on key reef region:",
+        list(SLIDE_REGIONS.keys()),
+        index=0,
+        key="v1_slide_region",
+    )
+    active_meta = SLIDE_REGIONS[selected_focus]
 
-# 00. GLOSSARY
-section_header("glossary", "Reef Field Guide", "00. Key Scientific Terms and Metrics")
-st.markdown("<p style='color:#bae6fd;font-size:0.95rem;'>Quick decoder for the oceanographic vitals tracked across our reef charts and simulator.</p>", unsafe_allow_html=True)
-glossary_items = [
-    ("SST / SSC (Sea Surface Temperature)", "Surface ocean warmth in °C. Tropical corals thrive around 23–28.5 °C; just 1–2 °C above summer highs triggers thermal alarm."),
-    ("SSTA (Temperature Anomaly)", "How many degrees (°C) warmer or cooler the water is compared to its historical long-term average for that exact spot and month."),
-    ("Hotspot (Bleaching Hotspot)", "Extra heat (°C) stacked above a reef's hottest normal summer month. Anything above +1.0 °C puts corals in immediate danger."),
-    ("DHW (Degree Heating Weeks)", "Accumulated heat stress over 12 weeks (°C-weeks). At 4 °C-weeks corals bleach; above 8 °C-weeks widespread mortality begins."),
-    ("ENSO: El Niño & La Niña (ONI)", "Pacific climate swings tracked by ONI. <b>El Niño</b> (ONI &gt; +0.5 °C) fuels mass bleaching; <b>La Niña</b> (ONI &lt; -0.5 °C) brings cooling relief."),
-    ("Ocean pH, Dissolved O2 & Turbidity", "<b>pH</b> tracks acidity (lower pH weakens skeletons); <b>Dissolved O2</b> fuels respiration; <b>Turbidity (NTU)</b> measures cloudy runoff blocking sunlight."),
-]
-st.markdown('<div class="glossary-grid">' + "".join(f'<div class="glossary-card"><div class="glossary-term">{t}</div><p class="glossary-def">{d}</p></div>' for t, d in glossary_items) + '</div>', unsafe_allow_html=True)
+    # Map empirical survey points into the 4 Slide Callout Regions
+    def classify_slide_region(row):
+        lat, lon = row["Latitude_Degrees"], row["Longitude_Degrees"]
+        country = str(row.get("Country_Name", ""))
+        eco = str(row.get("Ecoregion_Name", ""))
 
-# 01. YEARLY DECLINE & EL NINO
-section_header("sec-1", "Chart 01 — Ocean Fever Timeline", "01. Years of Severe Coral Reef Degradation and the El Niño Connection")
-view_choice = st.radio("Select timeline source:", ["Global Reef Record (1980–2020, n = 34,515)", "Regional Sensor Record with Explicit ONI & ENSO Labels (2000–2026, n = 2,000)"], horizontal=True, key="sec1_source")
+        # 1. Mesoamerican Reef (Mexico, Belize, Guatemala, Honduras Caribbean coast)
+        if (15.0 <= lat <= 22.5 and -90.0 <= lon <= -82.0) or country in ["Belize", "Honduras", "Guatemala"]:
+            return "1. Mesoamerican Reef"
+        # 2. Red Sea reefs
+        if (12.0 <= lat <= 30.0 and 32.0 <= lon <= 44.0) or "Red Sea" in eco:
+            return "2. Red Sea reefs"
+        # 4. Great Barrier Reef
+        if (-25.0 <= lat <= -10.0 and 142.0 <= lon <= 154.0) or "Great Barrier" in eco:
+            return "4. Great Barrier Reef"
+        # 3. Coral Triangle (Indonesia, Philippines, Malaysia, Papua New Guinea, Timor-Leste, Solomon Islands)
+        if (-11.0 <= lat <= 15.0 and 115.0 <= lon <= 162.0) or country in [
+            "Indonesia", "Philippines", "Malaysia", "Papua New Guinea", "Solomon Islands", "Timor-Leste"
+        ]:
+            return "3. Coral Triangle"
+        return "Other Tropical Reefs"
 
-if view_choice.startswith("Global") and df_global is not None:
-    yearly = df_global.dropna(subset=["Date_Year", "Percent_Bleaching"]).groupby("Date_Year").agg(
-        mean_bleach=("Percent_Bleaching", "mean"), severe_share=("Percent_Bleaching", lambda s: (s >= 30).mean() * 100),
-        mean_ssta=("SSTA", "mean"), records=("Percent_Bleaching", "size")
-    ).reset_index()
-    yearly = yearly[(yearly["Date_Year"].between(1980, 2030)) & (yearly["records"] >= 15)].copy()
-    yearly["ENSO_State"] = yearly["mean_ssta"].apply(lambda v: "El Niño Warming" if pd.notna(v) and v >= 0.45 else ("La Niña Cooling" if pd.notna(v) and v <= -0.35 else "Neutral"))
-    enso_bg = {"El Niño Warming": PALETTE["bleached"], "La Niña Cooling": PALETTE["cool"], "Neutral": PALETTE["neutral"]}
+    valid_geo = df_global.dropna(subset=["Latitude_Degrees", "Longitude_Degrees", "Percent_Bleaching"]).copy()
+    valid_geo["Slide_Region"] = valid_geo.apply(classify_slide_region, axis=1)
+
+    # Aggregate background reef distribution by rounded grid/ecoregion for clean globe rendering
+    bg_points = (
+        valid_geo.groupby(["Ecoregion_Name", "Slide_Region"], as_index=False)
+        .agg(
+            lat=("Latitude_Degrees", "mean"),
+            lon=("Longitude_Degrees", "mean"),
+            mean_bleach=("Percent_Bleaching", "mean"),
+            surveys=("Percent_Bleaching", "size"),
+        )
+        .query("surveys >= 5")
+    )
+
+    # 4 Callout anchor coordinates matching the pins (1-4) on the slide
+    callout_pins = pd.DataFrame([
+        {"Region": "1. Mesoamerican Reef", "Pin": "1", "lat": 18.5, "lon": -87.0, "Note": SLIDE_REGIONS["1. Mesoamerican Reef"]["desc"]},
+        {"Region": "2. Red Sea reefs", "Pin": "2", "lat": 22.0, "lon": 38.0, "Note": SLIDE_REGIONS["2. Red Sea reefs"]["desc"]},
+        {"Region": "3. Coral Triangle", "Pin": "3", "lat": -1.5, "lon": 126.0, "Note": SLIDE_REGIONS["3. Coral Triangle"]["desc"]},
+        {"Region": "4. Great Barrier Reef", "Pin": "4", "lat": -18.2, "lon": 147.7, "Note": SLIDE_REGIONS["4. Great Barrier Reef"]["desc"]},
+    ])
+
+    # Info banner matching the slide's callout text
+    st.markdown(
+        f"""
+        <div style="background:#10488c; border:1px solid #2a69b0; border-left:5px solid #ffb8c6;
+                    border-radius:10px; padding:10px 16px; margin-bottom:12px;">
+            <div style="font-weight:800; color:#ffb8c6; font-size:0.95rem;">{active_meta['title']}</div>
+            <div style="color:#fdf6f0; font-size:0.86rem; margin-top:2px;">{active_meta['desc']}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    col1a, col1b = st.columns([1.55, 1])
+    with col1a:
+        fig_globe = go.Figure()
+
+        # Tropical belt reference lines (Tropic of Cancer, Equator, Tropic of Capricorn)
+        lons_line = list(range(-180, 181, 10))
+        for lat_val, lbl, dash_style in [
+            (23.44, "Tropic of Cancer (23.5°N)", "dash"),
+            (0.0, "Equator (0°)", "dot"),
+            (-23.44, "Tropic of Capricorn (23.5°S)", "dash"),
+        ]:
+            fig_globe.add_trace(
+                go.Scattergeo(
+                    lat=[lat_val] * len(lons_line),
+                    lon=lons_line,
+                    mode="lines",
+                    line=dict(color="rgba(116, 194, 225, 0.45)", width=1.1, dash=dash_style),
+                    name=lbl,
+                    hoverinfo="name",
+                    showlegend=False,
+                )
+            )
+
+        # Mapped warm-water reef extent (from empirical dataset)
+        fig_globe.add_trace(
+            go.Scattergeo(
+                lat=bg_points["lat"],
+                lon=bg_points["lon"],
+                mode="markers",
+                name="Mapped warm-water reef extent",
+                marker=dict(
+                    size=np.clip(np.sqrt(bg_points["surveys"]) * 0.75, 5, 22),
+                    color=bg_points["mean_bleach"],
+                    colorscale=[
+                        [0.0, PALETTE["turtle_teal"]],
+                        [0.45, PALETTE["sand_gold"]],
+                        [0.75, PALETTE["coral_pink"]],
+                        [1.0, PALETTE["coral_rose"]],
+                    ],
+                    cmin=0,
+                    cmax=50,
+                    colorbar=dict(title="Bleach %", thickness=12, len=0.68),
+                    line=dict(color="rgba(253, 246, 240, 0.75)", width=0.8),
+                    opacity=0.88,
+                ),
+                text=bg_points["Ecoregion_Name"],
+                customdata=np.stack([bg_points["Slide_Region"], bg_points["surveys"], bg_points["mean_bleach"]], axis=-1),
+                hovertemplate=(
+                    "<b>%{text}</b><br>Slide Region: %{customdata[0]}<br>"
+                    "Surveys: %{customdata[1]:,}<br>Mean Bleaching: %{customdata[2]:.1f}%<extra></extra>"
+                ),
+            )
+        )
+
+        # Numbered Slide Callout Pins (1, 2, 3, 4)
+        pin_sizes = [
+            24 if (selected_focus == "All 4 Key Reef Systems (Tropical Overview)" or r["Region"] == selected_focus) else 16
+            for _, r in callout_pins.iterrows()
+        ]
+        fig_globe.add_trace(
+            go.Scattergeo(
+                lat=callout_pins["lat"],
+                lon=callout_pins["lon"],
+                mode="markers+text",
+                text=callout_pins["Pin"],
+                textposition="middle center",
+                textfont=dict(color="#092c59", size=12, family="Plus Jakarta Sans, sans-serif"),
+                marker=dict(
+                    size=pin_sizes,
+                    color=PALETTE["coral_pink"],
+                    line=dict(color="#fdf6f0", width=2),
+                ),
+                customdata=np.stack([callout_pins["Region"], callout_pins["Note"]], axis=-1),
+                hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<extra></extra>",
+                showlegend=False,
+            )
+        )
+
+        fig_globe.update_geos(
+            projection_type="orthographic",
+            projection_rotation=active_meta["rot"],
+            showocean=True,
+            oceancolor="#092c59",
+            showland=True,
+            landcolor="#155299",
+            showcountries=True,
+            countrycolor="rgba(184, 212, 240, 0.30)",
+            coastlinecolor="#74c2e1",
+            coastlinewidth=0.9,
+            lataxis=dict(showgrid=True, gridcolor="rgba(184, 212, 240, 0.14)"),
+            lonaxis=dict(showgrid=True, gridcolor="rgba(184, 212, 240, 0.14)"),
+            showframe=True,
+            framecolor="#2a69b0",
+            framewidth=1.4,
+            bgcolor="rgba(0, 0, 0, 0)",
+        )
+        fig_globe.update_layout(
+            **make_layout(
+                height=510,
+                margin=dict(l=15, r=15, t=52, b=18),
+                title=dict(text="Mapped Warm-Water Reef Extent & 4 Slide Callouts", y=0.96, font=dict(size=14)),
+                showlegend=False,
+            )
+        )
+        st.plotly_chart(fig_globe, use_container_width=True)
+
+    with col1b:
+        slide_order = [
+            "4. Great Barrier Reef",
+            "3. Coral Triangle",
+            "2. Red Sea reefs",
+            "1. Mesoamerican Reef",
+        ]
+        reg_summary = (
+            valid_geo[valid_geo["Slide_Region"].isin(slide_order)]
+            .groupby("Slide_Region", as_index=False)
+            .agg(
+                surveys=("Percent_Bleaching", "size"),
+                mean_bleach=("Percent_Bleaching", "mean"),
+            )
+        )
+        reg_summary["Slide_Region"] = pd.Categorical(reg_summary["Slide_Region"], categories=slide_order, ordered=True)
+        reg_summary = reg_summary.sort_values("Slide_Region", ascending=True)
+
+        bar_colors = [
+            PALETTE["sand_gold"] if r == selected_focus else PALETTE["coral_pink"]
+            for r in reg_summary["Slide_Region"]
+        ]
+        # Perlebar ruang sumbu X hingga 1.65x nilai maksimum agar teks tidak menabrak batas kanan
+        max_x = float(reg_summary["surveys"].max()) * 1.65 if len(reg_summary) else 100.0
+
+        fig_bar = go.Figure(
+            go.Bar(
+                x=reg_summary["surveys"],
+                y=reg_summary["Slide_Region"],
+                orientation="h",
+                marker=dict(color=bar_colors, line=dict(color=PALETTE["coral_rose"], width=1.2)),
+                # Format label lebih ringkas & pastikan semua berada di luar batang (outside)
+                text=reg_summary.apply(lambda r: f" {r['surveys']:,} ({r['mean_bleach']:.1f}%)", axis=1),
+                textposition="outside",
+                textfont=dict(size=12, color="#fdf6f0"),
+                constraintext="none",
+                cliponaxis=False,
+                customdata=reg_summary["mean_bleach"],
+                hovertemplate="<b>%{y}</b><br>Surveys: %{x:,}<br>Mean Bleaching: %{customdata:.1f}%<extra></extra>",
+            )
+        )
+        fig_bar.update_layout(
+            **make_layout(
+                height=510,
+                # Tambah margin atas (t=68) agar judul tidak bertabrakan dengan toolbar ikon Plotly
+                margin=dict(l=12, r=30, t=68, b=48),
+                title=dict(
+                    text="Surveys & Bleaching % by Region",
+                    x=0.0,
+                    xanchor="left",
+                    y=0.95,
+                    font=dict(size=13.5),
+                ),
+                xaxis=dict(title="Empirical Reef Surveys (Count)", range=[0, max_x], **AXIS_STYLE),
+                yaxis=dict(title="", automargin=True, **AXIS_STYLE),
+            )
+        )
+        st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
+
+    takeaway_dropdown(
+        "Warm-water coral reefs thrive in clear, shallow tropical waters between the **Tropic of Cancer (23.5°N)** and **Tropic of Capricorn (23.5°S)**, anchored by four iconic systems: **(1) Mesoamerican Reef**, **(2) Red Sea reefs** (notable for northern heat tolerance), **(3) Coral Triangle** (~75% of reef-building coral species), and **(4) Great Barrier Reef** (2,300 km off northeast Australia). Excess heat disrupts the symbiotic algae that nourish these corals, triggering bleaching across all four regions."
+    )
+
+# VIS 2 (Ahmad): Global Warming by Years & Water Temperature (1980–2020)
+def render_vis_02_ahmad(df_global: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 2 — Ocean Warming & Thermal Stress",
+        "Global Warming by Years & Sea Surface Temperature Anomalies",
+    )
+    if df_global is None:
+        st.warning("Dataset global_bleaching_environmental.csv not found.")
+        return
+
+    # Mulai dari 1994 agar setiap tahun memiliki cakupan survei yang konsisten (menghindari garis loncat dari outlier 1983/1987)
+    warm_df = (
+        df_global.dropna(subset=["Date_Year", "SSTA"])
+        .query("1994 <= Date_Year <= 2020")
+        .groupby("Date_Year")
+        .agg(
+            mean_ssta=("SSTA", "mean"),
+            mean_dhw=("SSTA_DHW", "mean"),
+            n=("SSTA", "size"),
+        )
+        .reindex(range(1994, 2021))
+        .reset_index()
+    )
+    warm_df["ssta_rolling_5yr"] = warm_df["mean_ssta"].rolling(window=5, min_periods=3, center=True).mean()
+
+    col2a, col2b = st.columns([1.45, 1])
+    with col2a:
+        fig_warm = go.Figure()
+        bar_colors = [
+            PALETTE["coral_rose"] if pd.notna(v) and v >= 0 else PALETTE["lagoon_blue"]
+            for v in warm_df["mean_ssta"]
+        ]
+        fig_warm.add_trace(
+            go.Bar(
+                x=warm_df["Date_Year"],
+                y=warm_df["mean_ssta"],
+                name="Annual SSTA (°C)",
+                marker_color=bar_colors,
+                showlegend=False,
+                hovertemplate="<b>Year %{x:.0f}</b><br>Mean SSTA: %{y:+.2f} °C<extra></extra>",
+            )
+        )
+        # Dummy trace agar ikon di legenda berwarna merah coral (Warming)
+        fig_warm.add_trace(
+            go.Bar(
+                x=[None],
+                y=[None],
+                name="Annual SSTA (°C)",
+                marker_color=PALETTE["coral_rose"],
+            )
+        )
+        fig_warm.add_trace(
+            go.Scatter(
+                x=warm_df["Date_Year"],
+                y=warm_df["ssta_rolling_5yr"],
+                mode="lines",
+                name="5-yr SSTA Trend",
+                line=dict(color="#fdf6f0", width=2.4, dash="dash"),
+                connectgaps=False,
+                hovertemplate="<b>Year %{x:.0f}</b><br>5-yr Rolling SSTA: %{y:+.2f} °C<extra></extra>",
+            )
+        )
+        fig_warm.add_trace(
+            go.Scatter(
+                x=warm_df["Date_Year"],
+                y=warm_df["mean_dhw"],
+                mode="lines+markers",
+                name="Mean DHW (°C-wks)",
+                yaxis="y2",
+                line=dict(color=PALETTE["sand_gold"], width=2.5),
+                marker=dict(size=6, color=PALETTE["sand_gold"]),
+                connectgaps=False,
+                hovertemplate="<b>Year %{x:.0f}</b><br>Mean DHW: %{y:.2f} °C-wks<extra></extra>",
+            )
+        )
+        fig_warm.update_layout(
+            **make_layout(
+                height=460,
+                margin=dict(l=58, r=58, t=88, b=52),
+                title=dict(
+                    text="Annual Sea Surface Temperature Anomaly (SSTA) & Heat Accumulation",
+                    x=0.0,
+                    xanchor="left",
+                    y=0.96,
+                    font=dict(size=13.5),
+                ),
+                xaxis=dict(title="Survey Year", dtick=4, **AXIS_STYLE),
+                yaxis=dict(title="Mean SSTA (°C)", zeroline=True, **AXIS_STYLE),
+                yaxis2=dict(
+                    title="Mean DHW (°C-weeks)",
+                    overlaying="y",
+                    side="right",
+                    rangemode="tozero",
+                    showgrid=False,
+                    color=PALETTE["sand_gold"],
+                    tickfont=dict(size=12, color=PALETTE["sand_gold"]),
+                    title_font=dict(size=13, color=PALETTE["sand_gold"]),
+                ),
+                legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0.0, xanchor="left", font=dict(size=11.5)),
+            )
+        )
+        st.plotly_chart(fig_warm, use_container_width=True, config={"displayModeBar": False})
+
+    with col2b:
+        sub_dhw = df_global.dropna(subset=["SSTA_DHW", "Percent_Bleaching"]).copy()
+        tier_order = ["No Stress (0)", "Watch (0–4)", "Warning (4–8)", "Mortality (≥8)"]
+        tier_colors = {
+            "No Stress (0)": PALETTE["turtle_teal"],
+            "Watch (0–4)": PALETTE["sand_gold"],
+            "Warning (4–8)": PALETTE["coral_pink"],
+            "Mortality (≥8)": PALETTE["coral_rose"],
+        }
+        sub_dhw["DHW_Tier"] = pd.cut(
+            sub_dhw["SSTA_DHW"],
+            bins=[-np.inf, 0.001, 4.0, 8.0, np.inf],
+            labels=tier_order,
+        )
+        agg_tier = (
+            sub_dhw.groupby("DHW_Tier", observed=False)
+            .agg(mean_bleach=("Percent_Bleaching", "mean"))
+            .reindex(tier_order)
+            .reset_index()
+        )
+        fig_tier = go.Figure(
+            go.Bar(
+                x=agg_tier["DHW_Tier"].astype(str),
+                y=agg_tier["mean_bleach"],
+                marker_color=[tier_colors[t] for t in agg_tier["DHW_Tier"]],
+                text=agg_tier["mean_bleach"].round(1).astype(str) + "%",
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="<b>%{x}</b><br>Mean Bleaching: %{y:.1f}%<extra></extra>",
+            )
+        )
+        fig_tier.update_layout(
+            **make_layout(
+                height=460,
+                margin=dict(l=52, r=25, t=88, b=52),
+                title=dict(
+                    text="Bleaching Response by NOAA Thermal Tier",
+                    x=0.0,
+                    xanchor="left",
+                    y=0.96,
+                    font=dict(size=13.5),
+                ),
+                xaxis=dict(title="NOAA DHW Thermal Stress Tier", **AXIS_STYLE),
+                yaxis=dict(title="Mean Bleaching (%)", range=[0, 34], **AXIS_STYLE),
+                showlegend=False,
+            )
+        )
+        st.plotly_chart(fig_tier, use_container_width=True, config={"displayModeBar": False})
+
+    takeaway_dropdown(
+        "Positive ocean temperature anomalies (**SSTA > 0 °C**) have become the norm since the late 1990s. Once accumulated heat crosses **4 °C-weeks (Warning)** and **8 °C-weeks (Mortality)**, mean bleaching surges nearly five-fold from **5.2% to 25.9%**."
+    )
+
+# VIS 3 (Ravi): Bleaching of Coral Reefs — Timeline (1980–2020)
+def render_vis_03_ravi(df_global: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 3 — Historical Bleaching Timeline",
+        "Historical Timeline: Coral Bleaching & El Niño (1994–2020)",
+    )
+    if df_global is None:
+        st.warning("Dataset global_bleaching_environmental.csv not found.")
+        return
+
+    yearly = (
+        df_global.dropna(subset=["Date_Year", "Percent_Bleaching"])
+        .query("1994 <= Date_Year <= 2020")
+        .groupby("Date_Year")
+        .agg(
+            mean_bleach=("Percent_Bleaching", "mean"),
+            severe_share=("Percent_Bleaching", lambda s: (s >= 30).mean() * 100),
+            mean_ssta=("SSTA", "mean"),
+            records=("Percent_Bleaching", "size"),
+        )
+        .reindex(range(1994, 2021))
+        .reset_index()
+    )
+    yearly["ENSO_State"] = yearly["mean_ssta"].apply(
+        lambda v: "El Niño Warming"
+        if pd.notna(v) and v >= 0.45
+        else ("La Niña Cooling" if pd.notna(v) and v <= -0.35 else "Neutral")
+    )
+    enso_bg = {
+        "El Niño Warming": PALETTE["coral_rose"],
+        "La Niña Cooling": PALETTE["lagoon_blue"],
+        "Neutral": PALETTE["slate"],
+    }
 
     fig1 = go.Figure()
     for _, row in yearly.iterrows():
-        fig1.add_vrect(x0=row["Date_Year"] - 0.5, x1=row["Date_Year"] + 0.5, fillcolor=enso_bg[row["ENSO_State"]], opacity=0.14, line_width=0, layer="below")
-    fig1.add_trace(go.Bar(x=yearly["Date_Year"], y=yearly["severe_share"], name="Severe Reefs (≥30%)", marker_color="rgba(255, 107, 139, 0.36)", hovertemplate="<b>%{x}</b><br>Severely bleached sites: %{y:.1f}%<extra></extra>"))
-    fig1.add_trace(go.Scatter(x=yearly["Date_Year"], y=yearly["mean_bleach"], mode="lines+markers", name="Mean Bleaching (%)", line=dict(color="#f0fdfa", width=2.6), marker=dict(size=7, color=[enso_bg[e] for e in yearly["ENSO_State"]], line=dict(color="#020c1b", width=1)), customdata=np.stack([yearly["records"], yearly["ENSO_State"]], axis=-1), hovertemplate="<b>Year %{x}</b><br>Mean Bleaching: %{y:.1f}%<br>Regime: %{customdata[1]}<br>Surveys: %{customdata[0]}<extra></extra>"))
-    fig1.add_trace(go.Scatter(x=yearly["Date_Year"], y=yearly["mean_ssta"], mode="lines", name="Mean SSTA (°C)", line=dict(color="#ffd166", width=2, dash="dot"), yaxis="y2", hovertemplate="<b>Year %{x}</b><br>Mean SSTA: %{y:+.2f} °C<extra></extra>"))
+        fig1.add_vrect(
+            x0=row["Date_Year"] - 0.5,
+            x1=row["Date_Year"] + 0.5,
+            fillcolor=enso_bg[row["ENSO_State"]],
+            opacity=0.14,
+            line_width=0,
+            layer="below",
+        )
+    fig1.add_trace(
+        go.Bar(
+            x=yearly["Date_Year"],
+            y=yearly["severe_share"],
+            name="Severe Reefs (≥30%)",
+            marker_color="rgba(217, 91, 117, 0.36)",
+            hovertemplate="<b>Year %{x:.0f}</b><br>Severe Reefs (≥30%): %{y:.1f}%<extra></extra>",
+        )
+    )
+    fig1.add_trace(
+        go.Scatter(
+            x=yearly["Date_Year"],
+            y=yearly["mean_bleach"],
+            mode="lines+markers",
+            name="Mean Bleaching (%)",
+            line=dict(color=PALETTE["cream"], width=2.6),
+            marker=dict(
+                size=7.5,
+                color=[enso_bg[e] for e in yearly["ENSO_State"]],
+                line=dict(color="#092c59", width=1.1),
+            ),
+            connectgaps=False,
+            customdata=yearly["ENSO_State"],
+            hovertemplate=(
+                "<b>Year %{x:.0f}</b><br>Mean Bleaching: %{y:.1f}%<br>"
+                "Thermal Regime: %{customdata}<extra></extra>"
+            ),
+        )
+    )
+    fig1.add_trace(
+        go.Scatter(
+            x=yearly["Date_Year"],
+            y=yearly["mean_ssta"],
+            mode="lines",
+            name="Mean SSTA (°C)",
+            line=dict(color=PALETTE["sand_gold"], width=2.2, dash="dot"),
+            yaxis="y2",
+            connectgaps=False,
+            hovertemplate="<b>Year %{x:.0f}</b><br>Mean SSTA: %{y:+.2f} °C<extra></extra>",
+        )
+    )
     for label, color in enso_bg.items():
-        fig1.add_trace(go.Scatter(x=[None], y=[None], mode="markers", marker=dict(size=10, color=color, symbol="square"), name=label))
-    for _, row in yearly[yearly["Date_Year"].isin([1998, 2002, 2005, 2010, 2016])].iterrows():
-        fig1.add_annotation(x=row["Date_Year"], y=row["mean_bleach"], text=f"{int(row['Date_Year'])} ({row['mean_bleach']:.1f}%)", showarrow=True, arrowhead=0, arrowcolor="#ffd166", ay=-24, font=dict(color="#f0fdfa", size=11))
-
-    fig1.update_layout(**make_layout(height=490, margin=dict(l=55, r=55, t=95, b=50), xaxis=dict(title="Survey Year", dtick=4, **AXIS_STYLE), yaxis=dict(title="Bleaching & Severe Share (%)", range=[0, 80], **AXIS_STYLE), yaxis2=dict(title="Mean SSTA (°C)", overlaying="y", side="right", showgrid=False, color="#ffd166", range=[-0.6, 1.3]), legend=dict(orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center", font=dict(size=11))))
-    st.plotly_chart(fig1, use_container_width=True)
-
-    top_years = yearly.nlargest(6, "mean_bleach")[["Date_Year", "mean_bleach", "severe_share", "mean_ssta", "ENSO_State", "records"]].round({"mean_bleach": 1, "severe_share": 1, "mean_ssta": 2})
-    top_years.columns = ["Year", "Mean Bleaching (%)", "Severely Bleached Sites (%)", "Mean SSTA (°C)", "ENSO Regime", "Survey Count"]
-    top_years["Year"] = top_years["Year"].astype(int)
-    st.dataframe(top_years, use_container_width=True, hide_index=True)
-
-    render_explanation(
-        context="Coral reefs suffer acute bleaching pulses during global ocean heatwaves rather than steady annual decline, tracked here across dated surveys.",
-        description="The white curve tracks annual mean bleaching severity (%), pink bars show severely bleached reefs (≥30%), the dashed gold line plots temperature anomalies (SSTA), and background bands highlight El Niño vs. La Niña years.",
-        conclusion=f"Temperature anomalies correlate strongly with bleaching spikes (r = {yearly['mean_bleach'].corr(yearly['mean_ssta']):.2f}), led by the 1998 Super El Niño (43.1% mean bleaching), 2005 (25.3%), 2002 (17.2%), and 2016 (15.2%)."
-    )
-elif df_regional is not None:
-    reg_yearly = df_regional.groupby("Year").agg(mean_bleach=("Bleaching_Percent", "mean"), mean_oni=("ONI_Index", "mean"), dominant_enso=("ENSO_Phase", lambda s: s.mode().iat[0])).reset_index()
-    enso_colors = {"El Nino": PALETTE["bleached"], "La Nina": PALETTE["cool"], "Neutral": PALETTE["neutral"]}
-    fig1_reg = go.Figure()
-    for _, row in reg_yearly.iterrows():
-        fig1_reg.add_vrect(x0=row["Year"] - 0.5, x1=row["Year"] + 0.5, fillcolor=enso_colors.get(row["dominant_enso"], PALETTE["neutral"]), opacity=0.15, line_width=0, layer="below")
-    fig1_reg.add_trace(go.Scatter(x=reg_yearly["Year"], y=reg_yearly["mean_bleach"], mode="lines+markers", name="Mean Bleaching (%)", line=dict(color="#f0fdfa", width=2.6), marker=dict(size=8, color=[enso_colors.get(e, PALETTE["neutral"]) for e in reg_yearly["dominant_enso"]])))
-    fig1_reg.add_trace(go.Scatter(x=reg_yearly["Year"], y=reg_yearly["mean_oni"], mode="lines", name="Oceanic Niño Index (ONI)", line=dict(color="#ffd166", width=2, dash="dot"), yaxis="y2"))
-    fig1_reg.update_layout(**make_layout(height=460, margin=dict(l=55, r=55, t=88, b=50), xaxis=dict(title="Year", dtick=2, **AXIS_STYLE), yaxis=dict(title="Mean Bleaching (%)", **AXIS_STYLE), yaxis2=dict(title="ONI Index (°C)", overlaying="y", side="right", showgrid=False, color="#ffd166"), legend=dict(orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center")))
-    st.plotly_chart(fig1_reg, use_container_width=True)
-    render_explanation(
-        context="Regional Indian Ocean sensor records with explicit ONI and ENSO phase labels.",
-        description="Annual mean bleaching (%) is plotted alongside the Oceanic Niño Index (dashed gold) with ENSO background shading.",
-        conclusion=f"Regional bleaching closely follows ONI cycles (r = {reg_yearly['mean_bleach'].corr(reg_yearly['mean_oni']):.2f}), surging during the 2016 El Niño (52.7% mean bleaching) before cooling in La Niña periods."
-    )
-
-# 02. THERMAL DOSE-RESPONSE
-section_header("sec-2", "Chart 02 — Thermal Dose-Response", "02. Cumulative Heat Stress (DHW) and Hotspot Thresholds")
-if df_regional is not None:
-    col2a, col2b = st.columns([1.45, 1])
-    state_labels = {"healthy": "Healthy", "watch": "Thermal Watch", "bleached": "Bleached", "severe_bleach": "Severe Bleaching"}
-    state_colors = {"Healthy": PALETTE["healthy"], "Thermal Watch": PALETTE["watch"], "Bleached": PALETTE["bleached"], "Severe Bleaching": PALETTE["dead"]}
-    sub_reg = df_regional.dropna(subset=["DHW_Stress", "Bleaching_Percent", "Damage_State"]).copy()
-    sub_reg["State_Label"] = sub_reg["Damage_State"].map(state_labels).fillna(sub_reg["Damage_State"])
-
-    with col2a:
-        fig2_scatter = px.scatter(sub_reg, x="DHW_Stress", y="Bleaching_Percent", color="State_Label", color_discrete_map=state_colors, hover_data={"Site_Name": True, "Hotspot": ":.2f", "Temperature_Celsius": ":.1f", "ENSO_Phase": True}, opacity=0.8)
-        add_linear_trend(fig2_scatter, sub_reg["DHW_Stress"], sub_reg["Bleaching_Percent"], color="#f0fdfa")
-        fig2_scatter.add_vline(x=4.0, line_dash="dot", line_color="#ffd166", annotation_text="4 °C-wks: Warning", annotation_position="top left", annotation_font=dict(color="#ffd166", size=11))
-        fig2_scatter.add_vline(x=8.0, line_dash="dot", line_color="#ff6b8b", annotation_text="8 °C-wks: Mortality", annotation_position="top right", annotation_font=dict(color="#ff6b8b", size=11))
-        fig2_scatter.update_layout(**make_layout(height=450, margin=dict(l=55, r=25, t=95, b=50), xaxis=dict(title="Degree Heating Weeks (DHW, °C-weeks)", **AXIS_STYLE), yaxis=dict(title="Coral Bleaching (%)", range=[-4, 108], **AXIS_STYLE), legend=dict(title=None, orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center", font=dict(size=11))))
-        st.plotly_chart(fig2_scatter, use_container_width=True)
-
-    with col2b:
-        agg_state = sub_reg.groupby("Damage_State").agg(mean_bleach=("Bleaching_Percent", "mean"), mean_dhw=("DHW_Stress", "mean"), mean_hotspot=("Hotspot", "mean"), count=("Bleaching_Percent", "size")).reindex(["healthy", "watch", "bleached", "severe_bleach"]).reset_index()
-        agg_state["Label"] = agg_state["Damage_State"].map(state_labels)
-        fig2_bar = go.Figure(go.Bar(x=agg_state["Label"], y=agg_state["mean_bleach"], marker_color=[state_colors[l] for l in agg_state["Label"]], text=agg_state["mean_bleach"].round(1).astype(str) + "%", textposition="outside", customdata=np.stack([agg_state["mean_dhw"], agg_state["mean_hotspot"], agg_state["count"]], axis=-1), hovertemplate="<b>%{x}</b><br>Mean Bleaching: %{y:.1f}%<br>Mean DHW: %{customdata[0]:.2f} °C-wks<br>Mean Hotspot: %{customdata[1]:+.2f} °C<br>Observations: %{customdata[2]}<extra></extra>"))
-        fig2_bar.update_layout(**make_layout(height=450, margin=dict(l=50, r=25, t=95, b=50), title=dict(text="Average Severity by Damage State", y=0.95, font=dict(size=14)), xaxis=dict(title="Reef Damage State", **AXIS_STYLE), yaxis=dict(title="Mean Bleaching (%)", range=[0, 105], **AXIS_STYLE), showlegend=False))
-        st.plotly_chart(fig2_bar, use_container_width=True)
-
-    render_explanation(
-        context="NOAA Coral Reef Watch uses Degree Heating Weeks (DHW) to track accumulated heat: 4 °C-weeks triggers bleaching warnings and 8 °C-weeks triggers mass mortality.",
-        description="Left: Cumulative DHW vs. Bleaching % across sensor observations with NOAA warning thresholds. Right: Mean bleaching percentage for each field damage state.",
-        conclusion=f"Cumulative DHW is the #1 driver of bleaching intensity (r = {sub_reg['DHW_Stress'].corr(sub_reg['Bleaching_Percent']):.2f}): Healthy reefs average 0.51 °C-weeks (3.0% bleaching), while Severe Bleaching sites average 4.66 °C-weeks (84.4% bleaching)."
-    )
-
-# 03. SST VS PH DENSITY
-section_header("sec-3", "Chart 03 — Heat + Acidification Double Trouble", "03. Sea Surface Temperature (SST) vs. Seawater pH Density Distribution")
-if df_climate is not None:
-    fig3_contour = go.Figure()
-    fig3_contour.add_trace(go.Histogram2dContour(
-        x=df_climate["SST (°C)"], y=df_climate["pH Level"], ncontours=15,
-        colorscale=[[0.0, "#051930"], [0.18, "#0b3154"], [0.40, "#155585"], [0.65, "#2880b8"], [0.85, "#59b5e8"], [1.0, "#a8e6ff"]],
-        contours=dict(coloring="fill", showlines=True), line=dict(color="rgba(168, 230, 255, 0.35)", width=1),
-        colorbar=dict(title="Density", thickness=12), hovertemplate="SST: %{x:.1f} °C<br>Seawater pH: %{y:.3f}<br>Density Count: %{z}<extra></extra>"
-    ))
-    for subset, name, marker_cfg, tag in [
-        (df_climate[~df_climate["Marine Heatwave"]], f"Normal Conditions (n = {(~df_climate['Marine Heatwave']).sum()})", dict(size=5, color="rgba(240, 253, 250, 0.45)"), "Normal"),
-        (df_climate[df_climate["Marine Heatwave"]], f"Marine Heatwave (n = {df_climate['Marine Heatwave'].sum()})", dict(size=7.5, color="#ff6b8b", line=dict(color="#020c1b", width=0.8)), "Marine Heatwave"),
-    ]:
-        fig3_contour.add_trace(go.Scatter(x=subset["SST (°C)"], y=subset["pH Level"], mode="markers", name=name, marker=marker_cfg, customdata=np.stack([subset["Location"], subset["Severity_Clean"], subset["Species Observed"]], axis=-1), hovertemplate=f"<b>%{{customdata[0]}}</b> ({tag})<br>SST: %{{x:.2f}} °C | pH: %{{y:.3f}}<br>Bleaching: %{{customdata[1]}} | Species: %{{customdata[2]}}<extra></extra>"))
-
-    add_linear_trend(fig3_contour, df_climate["SST (°C)"], df_climate["pH Level"], color="#ffd166", name="Thermal-pH Trend")
-    fig3_contour.update_layout(**make_layout(height=480, margin=dict(l=55, r=35, t=88, b=50), xaxis=dict(title="Sea Surface Temperature — SST (°C)", range=[23.0, 34.0], dtick=1, **AXIS_STYLE), yaxis=dict(title="Seawater pH Level", range=[7.85, 8.20], dtick=0.05, **AXIS_STYLE), legend=dict(orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center", font=dict(size=11))))
-    st.plotly_chart(fig3_contour, use_container_width=True)
-
-    render_explanation(
-        context="Warming oceans both overheat corals and absorb excess CO2, lowering seawater pH across reef climate observations.",
-        description="2D density contours map Sea Surface Temperature against seawater pH, overlaid with individual reef surveys (pink points = Marine Heatwaves).",
-        conclusion=f"SST and seawater pH move inversely (r = {df_climate['SST (°C)'].corr(df_climate['pH Level']):.2f}): Marine Heatwave events cluster in the hot, acidic lower-right zone (SST ≥ 30 °C, pH ~7.95–8.02)."
-    )
-
-# 04. GLOBAL HOTSPOT CIRCULAR GLOBE
-section_header("sec-4", "Chart 04 — Global Hotspot Circular Globe", "04. Global Geography of Coral Bleaching Hotspots")
-if df_global is not None:
-    ctrl4_1, ctrl4_2 = st.columns([1.2, 1])
-    with ctrl4_1:
-        geo_level = st.radio("Map and ranking aggregation level:", ["Marine Ecoregion (n >= 10 surveys)", "Ocean Basin", "Individual Reef Sites (n >= 5 surveys)"], horizontal=True, key="sec4_geo")
-    with ctrl4_2:
-        globe_view = st.selectbox("Rotate Globe Focus (or drag globe directly):", [
-            "Coral Triangle & Indo-Pacific (125°E)",
-            "Indian Ocean & East Africa (65°E)",
-            "Caribbean & Western Atlantic (75°W)",
-            "Central & Eastern Pacific (145°W)",
-        ], key="sec4_globe_rot")
-
-    rot_coords = {
-        "Coral Triangle & Indo-Pacific (125°E)": dict(lon=125, lat=-5),
-        "Indian Ocean & East Africa (65°E)": dict(lon=65, lat=-8),
-        "Caribbean & Western Atlantic (75°W)": dict(lon=-75, lat=12),
-        "Central & Eastern Pacific (145°W)": dict(lon=-145, lat=-5),
-    }[globe_view]
-
-    group_col, min_n, bar_chart_title = {
-        "Marine Ecoregion (n >= 10 surveys)": ("Ecoregion_Name", 10, "Top 10 Marine Ecoregions (n ≥ 10)"),
-        "Ocean Basin": ("Ocean_Name", 1, "Mean Bleaching by Ocean Basin"),
-        "Individual Reef Sites (n >= 5 surveys)": ("Site_Name", 5, "Top 10 Individual Reef Sites (n ≥ 5)"),
-    }[geo_level]
-
-    geo_df = df_global.dropna(subset=["Latitude_Degrees", "Longitude_Degrees", "Percent_Bleaching", group_col]).loc[lambda d: d[group_col].astype(str).str.lower() != "nd"].groupby(group_col).agg(
-        lat=("Latitude_Degrees", "mean"), lon=("Longitude_Degrees", "mean"), mean_bleach=("Percent_Bleaching", "mean"),
-        surveys=("Percent_Bleaching", "size"), country=("Country_Name", lambda s: s.mode().iat[0] if len(s.mode()) else "")
-    ).reset_index()
-    geo_df = geo_df[geo_df["surveys"] >= min_n].copy()
-
-    col4a, col4b = st.columns([1.75, 1])
-    with col4a:
-        fig4_map = px.scatter_geo(
-            geo_df,
-            lat="lat",
-            lon="lon",
-            size="surveys",
-            color="mean_bleach",
-            color_continuous_scale=[
-                [0.0, "#00f5d4"],
-                [0.28, "#38bdf8"],
-                [0.52, "#ffd166"],
-                [0.76, "#ff7b00"],
-                [1.0, "#ff3b6b"],
-            ],
-            hover_name=group_col,
-            hover_data={"country": True, "mean_bleach": ":.1f", "surveys": True, "lat": False, "lon": False},
-            size_max=34,
+        fig1.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                marker=dict(size=9, color=color, symbol="square"),
+                name=label,
+            )
         )
-        fig4_map.update_traces(marker=dict(line=dict(color="rgba(255,255,255,0.8)", width=1.1), opacity=0.95))
-        fig4_map.update_geos(
-            projection_type="orthographic",
-            projection_rotation=rot_coords,
-            showocean=True,
-            oceancolor="#0b5588",
-            showland=True,
-            landcolor="#187a66",
-            showcountries=True,
-            countrycolor="rgba(167, 243, 208, 0.42)",
-            coastlinecolor="#7dd3fc",
-            coastlinewidth=1.2,
-            lataxis=dict(showgrid=True, gridcolor="rgba(125, 211, 252, 0.18)"),
-            lonaxis=dict(showgrid=True, gridcolor="rgba(125, 211, 252, 0.18)"),
-            showframe=True,
-            framecolor="#00f5d4",
-            framewidth=2.5,
-            bgcolor="rgba(0, 0, 0, 0)",
+
+    annotation_offsets = {
+        1998: (30, -24),
+        2002: (0, -28),
+        2005: (0, -30),
+        2010: (0, -26),
+        2016: (12, -30),
+    }
+    for _, row in yearly[yearly["Date_Year"].isin(annotation_offsets.keys())].iterrows():
+        if pd.isna(row["mean_bleach"]):
+            continue
+        yr_int = int(row["Date_Year"])
+        ax_off, ay_off = annotation_offsets[yr_int]
+        fig1.add_annotation(
+            x=yr_int,
+            y=row["mean_bleach"],
+            text=f"{yr_int} ({row['mean_bleach']:.1f}%)",
+            showarrow=True,
+            arrowhead=0,
+            arrowcolor=PALETTE["sand_gold"],
+            ax=ax_off,
+            ay=ay_off,
+            font=dict(color=PALETTE["cream"], size=11.5),
         )
-        fig4_map.update_layout(**make_layout(
-            height=620,
-            margin=dict(l=15, r=15, t=60, b=20),
-            title=dict(text="Interactive 3D Circular Reef Globe (Drag to Spin!)", y=0.97, font=dict(size=16, color="#00f5d4")),
-            coloraxis_colorbar=dict(title="Bleach %", thickness=14, len=0.72),
-            hoverlabel=dict(bgcolor="rgba(3, 20, 42, 0.98)", bordercolor="#00f5d4", font=dict(size=12, color="#f0fdfa")),
-        ))
-        st.plotly_chart(fig4_map, use_container_width=True)
 
-    with col4b:
-        top_ranked = geo_df.nlargest(10, "mean_bleach").sort_values("mean_bleach", ascending=True).copy()
-        top_ranked["Short_Name"] = top_ranked[group_col].astype(str).str.slice(0, 26)
-        max_x = float(top_ranked["mean_bleach"].max()) * 1.25 if len(top_ranked) > 0 else 80.0
-        fig4_bar = go.Figure(go.Bar(x=top_ranked["mean_bleach"], y=top_ranked["Short_Name"], orientation="h", marker=dict(color=top_ranked["mean_bleach"], colorscale=[[0, PALETTE["watch"]], [1, PALETTE["bleached"]]]), text=top_ranked["mean_bleach"].round(1).astype(str) + "%", textposition="outside", cliponaxis=False, customdata=np.stack([top_ranked[group_col], top_ranked["surveys"]], axis=-1), hovertemplate="<b>%{customdata[0]}</b><br>Mean Bleaching: %{x:.1f}%<br>Surveys: %{customdata[1]:,}<extra></extra>"))
-        fig4_bar.update_layout(**make_layout(height=620, margin=dict(l=10, r=35, t=60, b=50), title=dict(text=bar_chart_title, y=0.97, font=dict(size=15)), xaxis=dict(title="Mean Bleaching (%)", range=[0, max_x], **AXIS_STYLE), yaxis=dict(title="", automargin=True, **AXIS_STYLE)))
-        st.plotly_chart(fig4_bar, use_container_width=True)
-
-    top_entity_name = top_ranked.iloc[-1][group_col] if len(top_ranked) > 0 else "N/A"
-    top_entity_val = top_ranked.iloc[-1]["mean_bleach"] if len(top_ranked) > 0 else 0.0
-    render_explanation(
-        context="Tropical reefs span 30°N to 30°S, but local currents and basin shapes create dramatic differences in bleaching severity.",
-        description="Left: Full uncropped circular 3D globe sized by survey count and colored from mint (healthy) to gold and coral-pink (severe bleaching)—drag anywhere on the sphere to rotate it! Right: Top-10 leaderboard.",
-        conclusion=f"In the selected view ({geo_level}), {top_entity_name} leads with {top_entity_val:.1f}% mean bleaching."
+    fig1.update_layout(
+        **make_layout(
+            height=495,
+            margin=dict(l=60, r=62, t=82, b=62),
+            xaxis=dict(title="Survey Year", dtick=4, **AXIS_STYLE),
+            yaxis=dict(title="Bleaching & Severe Share (%)", range=[0, 88], **AXIS_STYLE),
+            yaxis2=dict(
+                title="Mean SSTA (°C)",
+                overlaying="y",
+                side="right",
+                showgrid=False,
+                color=PALETTE["sand_gold"],
+                range=[-0.8, 1.2],
+                dtick=0.4,
+                tickfont=dict(size=12, color=PALETTE["sand_gold"]),
+                title_font=dict(size=13, color=PALETTE["sand_gold"]),
+            ),
+            legend=dict(
+                orientation="h",
+                y=1.03,
+                yanchor="bottom",
+                x=0.5,
+                xanchor="center",
+                font=dict(size=11.5),
+            ),
+        )
+    )
+    st.plotly_chart(fig1, use_container_width=True, config={"displayModeBar": False})
+    takeaway_dropdown(
+        "Global coral bleaching erupts in synchronized pulses triggered by **El Niño warming events** (*r* = 0.69 between annual temperature anomalies and bleaching). Major global mass bleaching peaks align directly with **1998 (43.1%)**, **2005 (25.3%)**, and **2016 (15.2%)**, with shorter recovery intervals between events."
     )
 
-# 05. DEPTH, WAVES & SEASONALITY
-section_header("sec-5", "Chart 05 — Reef Shelter & Seasonality", "05. How Water Depth, Wave Exposure, and Season Shape Bleaching Risk")
-if df_global is not None:
-    col5a, col5b, col5c = st.columns(3)
 
+# VIS 4 (Malvi): Habitat, Food Chain & Species Density in Coral Reef Areas
+def render_vis_04_malvi_habitat(df_climate: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 4 — Reef Habitat & Trophic Density",
+        "Why Coral Reefs Matter: Habitat Food Web & Species Density",
+    )
+    if df_climate is not None:
+        reg_density = (
+            df_climate.dropna(subset=["Location", "Species Observed"])
+            .groupby("Location", as_index=False)
+            .agg(
+                mean_species=("Species Observed", "mean"),
+                max_species=("Species Observed", "max"),
+                mean_sst=("SST (°C)", "mean"),
+            )
+            .sort_values("mean_species", ascending=True)
+        )
+        fig_den = go.Figure(
+            go.Bar(
+                y=reg_density["Location"],
+                x=reg_density["mean_species"],
+                orientation="h",
+                marker=dict(color=PALETTE["turtle_teal"], line=dict(color=PALETTE["lagoon_blue"], width=1.1)),
+                text=reg_density["mean_species"].round(1).astype(str) + " spp.",
+                textposition="outside",
+                cliponaxis=False,
+                customdata=reg_density["max_species"],
+                hovertemplate="<b>%{y}</b><br>Mean Species Observed: %{x:.1f}<br>Peak Species Count: %{customdata}<extra></extra>",
+            )
+        )
+        fig_den.update_layout(
+            **make_layout(
+                height=310,
+                margin=dict(l=15, r=55, t=54, b=44),
+                title=dict(text="Empirical Species Density Across Major Coral Reef Provinces", y=0.95, font=dict(size=14)),
+                xaxis=dict(title="Mean Marine Species Observed per Survey", range=[0, 155], **AXIS_STYLE),
+                yaxis=dict(title="", automargin=True, **AXIS_STYLE),
+            )
+        )
+        st.plotly_chart(fig_den, use_container_width=True)
+
+    render_reef_network_tank()
+    takeaway_dropdown(
+        "Coral reefs act as dense biological nurseries supporting **~120+ co-occurring species per survey** across 4 trophic tiers. Interactive testing shows that **25–45% bleaching** collapses branching habitats first—eliminating obligate coral dwellers before cascading up to grazers and apex predators."
+    )
+
+
+# VIS 5 (Claire): Bleaching Compared to Species Abundance / Richness (e.g. Great Barrier Reef)
+def render_vis_05_claire(df_climate: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 5 — Biodiversity & Bleaching Severity",
+        "Bleaching Compared to Species Richness Across Reefs (Including Great Barrier Reef)",
+    )
+    if df_climate is None:
+        st.warning("Dataset realistic_ocean_climate_dataset.csv not found.")
+        return
+
+    clim_valid = df_climate.dropna(subset=["Species Observed", "Location"]).copy()
+    clim_valid["Severity_Clean"] = clim_valid["Bleaching Severity"].fillna("None").astype(str)
+    clim_valid["Location"] = clim_valid["Location"].astype(str)
+
+    severity_order_master = ["None", "Low", "Medium", "Moderate", "High", "Severe"]
+    sev_order = [s for s in severity_order_master if s in clim_valid["Severity_Clean"].unique()]
+    sev_order += sorted([s for s in clim_valid["Severity_Clean"].unique() if s not in sev_order])
+
+    sev_color_map = {
+        "None": PALETTE["turtle_teal"],
+        "Low": PALETTE["lagoon_blue"],
+        "Medium": PALETTE["sand_gold"],
+        "Moderate": PALETTE["sand_gold"],
+        "High": PALETTE["coral_pink"],
+        "Severe": PALETTE["coral_rose"],
+    }
+    for s in sev_order:
+        sev_color_map.setdefault(s, PALETTE["slate"])
+
+    locations_list = sorted(clim_valid["Location"].unique())
+    default_idx = locations_list.index("Great Barrier Reef") + 1 if "Great Barrier Reef" in locations_list else 0
+    region_options = ["All Regions"] + locations_list
+    selected_region = st.selectbox(
+        "Inspect specific reef region (default: Great Barrier Reef):",
+        region_options,
+        index=default_idx,
+        key="v5_region",
+    )
+    sub_clim = (
+        clim_valid
+        if selected_region == "All Regions"
+        else clim_valid[clim_valid["Location"] == selected_region]
+    )
+
+    col5a, col5b = st.columns([1.1, 1.25])
     with col5a:
-        dep_df = df_global.dropna(subset=["Depth_m", "Percent_Bleaching"]).query("0 < Depth_m <= 35").copy()
-        dep_df["Depth_Band"] = pd.cut(dep_df["Depth_m"], bins=[0, 3, 6, 10, 15, 25, 35], labels=["0–3m", "3–6m", "6–10m", "10–15m", "15–25m", "25–35m"])
-        dep_agg = dep_df.groupby("Depth_Band", observed=False).agg(mean_bleach=("Percent_Bleaching", "mean"), n=("Percent_Bleaching", "size")).reset_index()
-        fig5_dep = go.Figure(go.Bar(x=dep_agg["Depth_Band"].astype(str), y=dep_agg["mean_bleach"], marker_color=PALETTE["cool"], text=dep_agg["mean_bleach"].round(1).astype(str) + "%", textposition="outside", customdata=dep_agg["n"], hovertemplate="<b>Depth %{x}</b><br>Mean Bleaching: %{y:.1f}%<br>Surveys: %{customdata:,}<extra></extra>"))
-        fig5_dep.update_layout(**make_layout(height=380, margin=dict(l=45, r=15, t=55, b=50), title=dict(text="Bleaching by Water Depth", y=0.95, font=dict(size=13)), xaxis=dict(title="Depth Band (m)", **AXIS_STYLE), yaxis=dict(title="Mean Bleaching (%)", range=[0, 20], **AXIS_STYLE)))
-        st.plotly_chart(fig5_dep, use_container_width=True)
+        fig5_box = go.Figure()
+        for sev in sev_order:
+            sub_s = sub_clim[sub_clim["Severity_Clean"] == sev]
+            if not sub_s.empty:
+                fig5_box.add_trace(
+                    go.Box(
+                        x=sub_s["Severity_Clean"],
+                        y=sub_s["Species Observed"],
+                        name=sev,
+                        marker_color=sev_color_map[sev],
+                        boxmean=True,
+                        boxpoints="outliers",
+                        hovertemplate=f"<b>Severity: {sev}</b><br>Species Observed: %{{y}}<extra></extra>",
+                    )
+                )
+        fig5_box.update_layout(
+            **make_layout(
+                height=445,
+                margin=dict(l=55, r=25, t=82, b=52),
+                title=dict(text=f"Species Richness by Bleaching ({selected_region})", y=0.95, font=dict(size=14)),
+                xaxis=dict(
+                    title="Bleaching Severity",
+                    categoryorder="array",
+                    categoryarray=sev_order,
+                    **AXIS_STYLE,
+                ),
+                yaxis=dict(title="Species Observed (Count)", **AXIS_STYLE),
+                showlegend=False,
+            )
+        )
+        st.plotly_chart(fig5_box, use_container_width=True)
 
     with col5b:
-        exp_agg = df_global[df_global["Exposure"].isin(["Exposed", "Sheltered", "Sometimes"])].dropna(subset=["Percent_Bleaching"]).groupby("Exposure").agg(mean_bleach=("Percent_Bleaching", "mean"), n=("Percent_Bleaching", "size")).reindex(["Exposed", "Sometimes", "Sheltered"]).reset_index()
-        fig5_exp = go.Figure(go.Bar(x=exp_agg["Exposure"], y=exp_agg["mean_bleach"], marker_color=[PALETTE["bleached"], PALETTE["watch"], PALETTE["healthy"]], text=exp_agg["mean_bleach"].round(1).astype(str) + "%", textposition="outside", customdata=exp_agg["n"], hovertemplate="<b>%{x} Reefs</b><br>Mean Bleaching: %{y:.1f}%<br>Surveys: %{customdata:,}<extra></extra>"))
-        fig5_exp.update_layout(**make_layout(height=380, margin=dict(l=45, r=15, t=55, b=50), title=dict(text="Bleaching by Wave Exposure", y=0.95, font=dict(size=13)), xaxis=dict(title="Exposure Level", **AXIS_STYLE), yaxis=dict(title="Mean Bleaching (%)", range=[0, 16], **AXIS_STYLE)))
-        st.plotly_chart(fig5_exp, use_container_width=True)
+        reg_comp = (
+            clim_valid.assign(
+                Is_Bleached=clim_valid["Severity_Clean"].isin(["Medium", "Moderate", "High", "Severe"])
+            )
+            .groupby(["Location", "Is_Bleached"], as_index=False)
+            .agg(mean_species=("Species Observed", "mean"))
+        )
+        piv = reg_comp.pivot(index="Location", columns="Is_Bleached", values="mean_species").fillna(0.0)
+        if False not in piv.columns:
+            piv[False] = 0.0
+        if True not in piv.columns:
+            piv[True] = 0.0
+        piv = piv.sort_values(by=False, ascending=True)
 
-    with col5c:
-        mo_agg = df_global.dropna(subset=["Date_Month", "Percent_Bleaching"]).query("1 <= Date_Month <= 12").groupby("Date_Month").agg(mean_bleach=("Percent_Bleaching", "mean"), n=("Percent_Bleaching", "size")).reset_index()
-        month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        mo_agg["Month"] = mo_agg["Date_Month"].astype(int).apply(lambda m: month_names[m - 1])
-        fig5_mo = go.Figure(go.Scatter(x=mo_agg["Month"], y=mo_agg["mean_bleach"], mode="lines+markers", line=dict(color=PALETTE["watch"], width=2.5), marker=dict(size=7, color=PALETTE["bleached"]), customdata=mo_agg["n"], hovertemplate="<b>%{x}</b><br>Mean Bleaching: %{y:.1f}%<br>Surveys: %{customdata:,}<extra></extra>"))
-        fig5_mo.update_layout(**make_layout(height=380, margin=dict(l=45, r=15, t=55, b=50), title=dict(text="Seasonal Cycle by Month", y=0.95, font=dict(size=13)), xaxis=dict(title="Month", **AXIS_STYLE), yaxis=dict(title="Mean Bleaching (%)", range=[0, float(mo_agg["mean_bleach"].max()) * 1.25], **AXIS_STYLE)))
-        st.plotly_chart(fig5_mo, use_container_width=True)
+        fig5_reg = go.Figure()
+        fig5_reg.add_trace(
+            go.Bar(
+                y=piv.index,
+                x=piv[False],
+                name="None / Low Bleaching",
+                orientation="h",
+                marker_color=PALETTE["turtle_teal"],
+                text=piv[False].round(1),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="<b>%{y}</b> (None / Low)<br>Mean Species: %{x:.1f}<extra></extra>",
+            )
+        )
+        fig5_reg.add_trace(
+            go.Bar(
+                y=piv.index,
+                x=piv[True],
+                name="Medium–High Bleaching",
+                orientation="h",
+                marker_color=PALETTE["coral_pink"],
+                text=piv[True].round(1),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="<b>%{y}</b> (Medium–High)<br>Mean Species: %{x:.1f}<extra></extra>",
+            )
+        )
+        max_sp = float(max(piv[False].max(), piv[True].max())) * 1.24 if len(piv) else 180.0
+        fig5_reg.update_layout(
+            **make_layout(
+                height=445,
+                barmode="group",
+                margin=dict(l=15, r=38, t=82, b=52),
+                title=dict(text="Mean Species Count by Region & Bleaching State", y=0.95, font=dict(size=14)),
+                xaxis=dict(title="Mean Species Observed", range=[0, max_sp], **AXIS_STYLE),
+                yaxis=dict(title="", automargin=True, **AXIS_STYLE),
+                legend=dict(
+                    orientation="h",
+                    y=1.03,
+                    yanchor="bottom",
+                    x=0.5,
+                    xanchor="center",
+                    font=dict(size=11.5),
+                ),
+            )
+        )
+        st.plotly_chart(fig5_reg, use_container_width=True)
 
-    render_explanation(
-        context="Micro-habitat structure—depth, wave exposure, and seasonal sunlight—determines why neighboring reefs survive or bleach differently.",
-        description="Mean bleaching across six water depth bands (left), wave/sun exposure categories (center), and calendar months (right).",
-        conclusion="Shallow reefs (0–3 m) bleach worst (14.4% mean) while deeper reefs (15–35 m) act as cool refugia; exposed reefs bleach more than sheltered ones (11.5% vs. 9.0%)."
+    takeaway_dropdown(
+        "Unbleached reefs maintain the highest biodiversity (**123.7 species** on average), whereas **Medium–High bleaching** consistently reduces species richness across major provinces such as the **Great Barrier Reef**, **Red Sea**, and **Coral Triangle**."
     )
 
-# 06. STRESSOR CORRELATIONS
-section_header("sec-6", "Chart 06 — Stressor Rankings", "06. Which Environmental Factors Correlate Most Strongly with Bleaching?")
-if df_regional is not None and df_global is not None:
-    col6a, col6b = st.columns(2)
-    reg_features = {"DHW_Stress": "Cumulative Heat (DHW)", "ONI_Index": "El Niño Index (ONI)", "Temperature_Celsius": "Water Temp (°C)", "NDVI": "Algal Index (NDVI)", "Salinity": "Salinity (PSU)", "Nitrate": "Nitrate Level", "Chlorophyll_A_mg_m3": "Chlorophyll-a", "Turbidity_NTU": "Turbidity (NTU)", "pH": "Seawater pH", "Distance_to_Shore_km": "Shore Distance (km)", "Dissolved_O2": "Dissolved O2 (mg/L)"}
-    glob_features = {"SSTA_DHW": "Cumulative Heat (DHW)", "Temperature_Maximum": "Max Temp (K)", "SSTA": "Temp Anomaly (SSTA)", "Temperature_Mean": "Mean Temp (K)", "Turbidity": "Water Turbidity", "Distance_to_Shore": "Shore Distance (m)", "Cyclone_Frequency": "Cyclone Frequency", "Windspeed": "Wind Speed (m/s)", "Depth_m": "Reef Depth (m)"}
 
-    for col_box, src_df, target_col, feat_map, title_txt, x_rng in [
-        (col6a, df_regional, "Bleaching_Percent", reg_features, "Regional Sensor Drivers", [-0.22, 0.44]),
-        (col6b, df_global, "Percent_Bleaching", glob_features, "Global Physical Drivers", [-0.22, 0.36]),
-    ]:
-        with col_box:
-            corr_df = pd.DataFrame([{"Variable": lbl, "Correlation (r)": src_df[target_col].corr(src_df[c])} for c, lbl in feat_map.items() if c in src_df.columns]).dropna().sort_values("Correlation (r)", ascending=True)
-            fig6 = go.Figure(go.Bar(x=corr_df["Correlation (r)"], y=corr_df["Variable"], orientation="h", marker_color=[PALETTE["bleached"] if v > 0 else PALETTE["cool"] for v in corr_df["Correlation (r)"]], text=corr_df["Correlation (r)"].apply(lambda v: f"{v:+.2f}"), textposition="outside", cliponaxis=False, hovertemplate="<b>%{y}</b><br>Pearson r: %{x:+.3f}<extra></extra>"))
-            fig6.add_vline(x=0, line_color="rgba(255,255,255,0.28)", line_width=1)
-            fig6.update_layout(**make_layout(height=430, margin=dict(l=10, r=35, t=55, b=50), title=dict(text=title_txt, y=0.96, font=dict(size=14)), xaxis=dict(title="Correlation (r) with Bleaching %", range=x_rng, **AXIS_STYLE), yaxis=dict(title="", automargin=True, **AXIS_STYLE)))
-            st.plotly_chart(fig6, use_container_width=True)
+# VIS 6 (Sietske): Why Coral Reefs Matter for Humans — Coastal Protection & Nearshore Exposure
+def render_vis_06_sietske(df_global: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 6 — Coastal Protection & Human Proximity",
+        "Why Coral Reefs Are Important for Humans: Wave Buffer & Nearshore Proximity",
+    )
+    if df_global is None:
+        st.warning("Dataset global_bleaching_environmental.csv not found.")
+        return
 
-    render_explanation(
-        context="Direct Pearson correlation rankings compare every chemical and physical driver against bleaching severity across both regional and global datasets.",
-        description="Pink bars increase bleaching risk; sky-blue bars act as protective buffers.",
-        conclusion="Cumulative heat stress (DHW) ranks #1 in both datasets (r = +0.33 regionally; r = +0.25 globally), while higher Dissolved Oxygen, higher pH, and deeper water protect corals."
+    col6a, col6b, col6c = st.columns(3)
+
+    with col6a:
+        shore_df = df_global.dropna(subset=["Distance_to_Shore", "Percent_Bleaching"]).query("Distance_to_Shore >= 0").copy()
+        shore_df["Shore_Zone"] = pd.cut(
+            shore_df["Distance_to_Shore"],
+            bins=[-1, 250, 1000, 5000, 20000, np.inf],
+            labels=["<250m (Fringing)", "250m–1km", "1–5km", "5–20km", ">20km (Offshore)"],
+        )
+        shore_agg = (
+            shore_df.groupby("Shore_Zone", observed=False)
+            .agg(surveys=("Percent_Bleaching", "size"), mean_bleach=("Percent_Bleaching", "mean"))
+            .reset_index()
+        )
+        fig6_sh = go.Figure(
+            go.Bar(
+                x=shore_agg["Shore_Zone"].astype(str),
+                y=shore_agg["surveys"],
+                marker_color=PALETTE["coral_pink"],
+                text=shore_agg["surveys"].apply(lambda v: f"{v:,}"),
+                textposition="outside",
+                cliponaxis=False,
+                customdata=shore_agg["mean_bleach"],
+                hovertemplate="<b>%{x}</b><br>Reef Sites: %{y:,}<br>Mean Bleaching: %{customdata:.1f}%<extra></extra>",
+            )
+        )
+        fig6_sh.update_layout(
+            **make_layout(
+                height=410,
+                margin=dict(l=48, r=18, t=62, b=52),
+                title=dict(text="Proximity to Human Coastlines", y=0.95, font=dict(size=13.5)),
+                xaxis=dict(title="Distance from Shore", **AXIS_STYLE),
+                yaxis=dict(title="Monitored Reefs (Count)", range=[0, float(shore_agg["surveys"].max()) * 1.24], **AXIS_STYLE),
+            )
+        )
+        st.plotly_chart(fig6_sh, use_container_width=True)
+
+    with col6b:
+        exp_agg = (
+            df_global[df_global["Exposure"].isin(["Exposed", "Sometimes", "Sheltered"])]
+            .dropna(subset=["Percent_Bleaching"])
+            .groupby("Exposure")
+            .agg(mean_bleach=("Percent_Bleaching", "mean"), surveys=("Percent_Bleaching", "size"))
+            .reindex(["Exposed", "Sometimes", "Sheltered"])
+            .reset_index()
+        )
+        fig6_exp = go.Figure(
+            go.Bar(
+                x=exp_agg["Exposure"],
+                y=exp_agg["mean_bleach"],
+                marker_color=[PALETTE["coral_rose"], PALETTE["sand_gold"], PALETTE["turtle_teal"]],
+                text=exp_agg["mean_bleach"].round(1).astype(str) + "%",
+                textposition="outside",
+                cliponaxis=False,
+                customdata=exp_agg["surveys"],
+                hovertemplate="<b>%{x} Wave Zone</b><br>Mean Bleaching: %{y:.1f}%<br>Surveys: %{customdata:,}<extra></extra>",
+            )
+        )
+        fig6_exp.update_layout(
+            **make_layout(
+                height=410,
+                margin=dict(l=48, r=18, t=62, b=52),
+                title=dict(text="Wave Energy Absorption & Bleaching", y=0.95, font=dict(size=13.5)),
+                xaxis=dict(title="Wave Exposure Regime", **AXIS_STYLE),
+                yaxis=dict(title="Mean Bleaching (%)", range=[0, float(exp_agg["mean_bleach"].max()) * 1.26], **AXIS_STYLE),
+            )
+        )
+        st.plotly_chart(fig6_exp, use_container_width=True)
+
+    with col6c:
+        dep_df = df_global.dropna(subset=["Depth_m", "Percent_Bleaching"]).query("0 < Depth_m <= 35").copy()
+        dep_df["Depth_Band"] = pd.cut(
+            dep_df["Depth_m"],
+            bins=[0, 3, 6, 10, 15, 25, 35],
+            labels=["0–3m", "3–6m", "6–10m", "10–15m", "15–25m", "25–35m"],
+        )
+        dep_agg = (
+            dep_df.groupby("Depth_Band", observed=False)
+            .agg(mean_bleach=("Percent_Bleaching", "mean"))
+            .reset_index()
+        )
+        fig6_dep = go.Figure(
+            go.Bar(
+                x=dep_agg["Depth_Band"].astype(str),
+                y=dep_agg["mean_bleach"],
+                marker_color=PALETTE["lagoon_blue"],
+                text=dep_agg["mean_bleach"].round(1).astype(str) + "%",
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="<b>Depth %{x}</b><br>Mean Bleaching: %{y:.1f}%<extra></extra>",
+            )
+        )
+        fig6_dep.update_layout(
+            **make_layout(
+                height=410,
+                margin=dict(l=48, r=18, t=62, b=52),
+                title=dict(text="Shallow Reef Crest & Fishery Depth", y=0.95, font=dict(size=13.5)),
+                xaxis=dict(title="Reef Depth Band (m)", **AXIS_STYLE),
+                yaxis=dict(title="Mean Bleaching (%)", range=[0, float(dep_agg["mean_bleach"].max()) * 1.24], **AXIS_STYLE),
+            )
+        )
+        st.plotly_chart(fig6_dep, use_container_width=True)
+
+    takeaway_dropdown(
+        "The vast majority of monitored coral reefs sit within **< 1 km of human shorelines** and in **shallow (< 10 m) wave-exposed zones**—forming a natural breakwater that protects coastal communities from storm surges while sustaining nearshore fisheries and tourism."
     )
 
-# 07. PARALLEL COORDINATES
-section_header("sec-7", "Chart 07 — Ecosystem Domino Effect", "07. Parallel Coordinates: How Marine Heatwaves Reduce pH and Reef Biodiversity")
-if df_climate is not None:
-    st.markdown("<p style='color:#bae6fd;font-size:0.94rem;margin-bottom:8px;'>Each line traces one reef survey. <b>Blue lines</b> = normal ocean; <b>pink-orange lines</b> = Marine Heatwave events. Drag vertically on any axis to filter!</p>", unsafe_allow_html=True)
-    fig7_par = go.Figure(data=go.Parcoords(
-        line=dict(color=df_climate["Heatwave_Num"], colorscale=[[0.0, "#38bdf8"], [1.0, "#ff6b8b"]], showscale=True, cmin=0, cmax=1, colorbar=dict(title="Regime", tickvals=[0, 1], ticktext=["Normal", "Heatwave"], thickness=14)),
-        dimensions=[
-            dict(range=[175, 50], label="Species Observed", values=df_climate["Species Observed"]),
-            dict(range=[33.5, 23.5], label="SST (°C)", values=df_climate["SST (°C)"]),
-            dict(range=[8.20, 7.86], label="pH Level", values=df_climate["pH Level"]),
-        ],
-        labelfont=dict(color="#f0fdfa", size=13, family="Titan One, cursive"), tickfont=dict(color="#cbd5e1", size=11, family="Fredoka, sans-serif"), rangefont=dict(color="#00f5d4", size=11, family="Fredoka, sans-serif"),
-    ))
-    fig7_par.update_layout(**make_layout(height=460, margin=dict(l=75, r=95, t=78, b=35)))
+
+# VIS 7 (Anas): Warming Scenarios & Bleaching Level Network (Bleaching Level <-> SST <-> Seawater pH)
+def render_vis_07_anas(df_climate: pd.DataFrame | None):
+    chapter_heading(
+        "Visualization 7 — Warming Scenarios & Bleaching Correlation",
+        "Restoration Outlook: Bleaching Level vs. SST & Seawater pH",
+    )
+    if df_climate is None:
+        st.warning("Dataset realistic_ocean_climate_dataset.csv not found.")
+        return
+
+    # Parallel Coordinates Network: Bleaching Level <-> SST (°C) <-> Seawater pH
+    fig7_par = go.Figure(
+        data=go.Parcoords(
+            line=dict(
+                color=df_climate["Bleaching_Level_Num"],
+                colorscale=[
+                    [0.0, PALETTE["turtle_teal"]],
+                    [0.33, PALETTE["lagoon_blue"]],
+                    [0.66, PALETTE["sand_gold"]],
+                    [1.0, PALETTE["coral_rose"]],
+                ],
+                showscale=True,
+                cmin=0,
+                cmax=3,
+                colorbar=dict(
+                    title="Bleaching",
+                    tickvals=[0, 1, 2, 3],
+                    ticktext=["None", "Low", "Medium", "High"],
+                    thickness=14,
+                    len=0.78,
+                ),
+            ),
+            dimensions=[
+                dict(
+                    range=[0, 3],
+                    tickvals=[0, 1, 2, 3],
+                    ticktext=["None", "Low", "Medium", "High"],
+                    label="Bleaching Level",
+                    values=df_climate["Bleaching_Level_Num"],
+                ),
+                dict(range=[23.5, 33.5], label="SST (°C)", values=df_climate["SST (°C)"]),
+                dict(range=[7.86, 8.20], label="Seawater pH", values=df_climate["pH Level"]),
+            ],
+            labelfont=dict(color=PALETTE["cream"], size=13.5, family="Plus Jakarta Sans, sans-serif"),
+            tickfont=dict(color=PALETTE["muted_ink"], size=11.5, family="Plus Jakarta Sans, sans-serif"),
+            rangefont=dict(color=PALETTE["coral_pink"], size=11.5, family="Plus Jakarta Sans, sans-serif"),
+        )
+    )
+    fig7_par.update_layout(
+        **make_layout(
+            height=415,
+            margin=dict(l=90, r=95, t=72, b=34),
+            title=dict(text="Multi-Stressor Network: Bleaching Level × Sea Surface Temperature × Seawater pH", y=0.96, font=dict(size=14)),
+        )
+    )
     st.plotly_chart(fig7_par, use_container_width=True)
 
-    hw_summary = df_climate.groupby("Marine Heatwave")[["SST (°C)", "pH Level", "Species Observed"]].mean()
+    sev_summary = (
+        df_climate.groupby("Severity_Clean")[["SST (°C)", "pH Level"]]
+        .mean()
+        .reindex(["None", "Low", "Medium", "High"])
+    )
     c7_1, c7_2, c7_3 = st.columns(3)
-    c7_1.metric("Mean SST: Heatwave vs. Normal", f"{hw_summary.loc[True, 'SST (°C)']:.2f} °C", f"+{hw_summary.loc[True, 'SST (°C)'] - hw_summary.loc[False, 'SST (°C)']:.2f} °C hotter", delta_color="inverse")
-    c7_2.metric("Mean Seawater pH: Heatwave vs. Normal", f"{hw_summary.loc[True, 'pH Level']:.3f}", f"{hw_summary.loc[True, 'pH Level'] - hw_summary.loc[False, 'pH Level']:+.3f} more acidic", delta_color="normal")
-    c7_3.metric("Mean Species Observed: Heatwave vs. Normal", f"{hw_summary.loc[True, 'Species Observed']:.1f} species", f"{hw_summary.loc[True, 'Species Observed'] - hw_summary.loc[False, 'Species Observed']:+.1f} fewer species", delta_color="normal")
-
-    render_explanation(
-        context="Connecting physical heat (SST), water chemistry (pH), and marine biodiversity (Species Observed) across reef surveys.",
-        description="Polylines trace individual surveys across three inverted axes comparing normal conditions (blue) against Marine Heatwaves (pink-orange).",
-        conclusion="Marine Heatwaves spike to 30.0–33.2 °C while simultaneously driving lower pH (7.998 vs. 8.059) and steep biodiversity losses (97.6 vs. 124.4 species)."
+    c7_1.metric(
+        "Mean SST (High vs. None Bleaching)",
+        f"{sev_summary.loc['High', 'SST (°C)']:.2f} °C",
+        f"+{sev_summary.loc['High', 'SST (°C)'] - sev_summary.loc['None', 'SST (°C)']:.2f} °C",
+        delta_color="inverse",
+    )
+    c7_2.metric(
+        "Mean Seawater pH (High vs. None Bleaching)",
+        f"{sev_summary.loc['High', 'pH Level']:.3f}",
+        f"{sev_summary.loc['High', 'pH Level'] - sev_summary.loc['None', 'pH Level']:+.3f}",
+        delta_color="normal",
+    )
+    r_sst = df_climate["Bleaching_Level_Num"].corr(df_climate["SST (°C)"])
+    r_ph = df_climate["Bleaching_Level_Num"].corr(df_climate["pH Level"])
+    c7_3.metric(
+        "Bleaching Correlation (SST / pH)",
+        f"r = {r_sst:+.2f} (SST)",
+        f"r = {r_ph:+.2f} (pH)",
+        delta_color="off",
     )
 
-# 08. ANIMATED UNDERWATER REEF (OPTION 1 & OPTION 2)
-section_header("sec-8", "Interactive Reef Dive", "08. Coral Reef Bleaching: Animated Underwater Experience")
-yearly_summary = get_global_timeline_data(df_global)
-st.markdown("<p style='color:#bae6fd;font-size:1.05rem;margin:-4px 0 14px 0;font-weight:700;'>Dive into our 60-FPS animated coral reef! Fish glide continuously without resetting and bubbles rise smoothly as you explore <b>Option 1</b> (real historical timeline) or <b>Option 2</b> (biological color shifts from healthy symbiosis to bleaching and mortality).</p>", unsafe_allow_html=True)
+    takeaway_dropdown(
+        "Tracing **Bleaching Level** across **SST (°C)** and **Seawater pH** reveals a tight dual-stressor coupling: High bleaching clusters at elevated temperatures (**mean 30.86 °C**, *r* = +0.69) paired with **acidified seawater (mean pH 7.997**, *r* = -0.63). Limiting warming and local water acidification is essential for restoration projects to survive."
+    )
 
-anim_mode = st.radio(
-    "Choose Underwater View:",
-    ["Option 1: Bleaching Timeline (Historical World Timeline 1980–2020)", "Option 2: Bleaching Stages (Biological Coral Health & Color Shifts)"],
-    horizontal=True,
-    key="vis8_mode_choice"
+
+# PAGE 8: INTERACTIVE ANIMATION (3 TABS: NETWORK + HISTORICAL REPLAY + 5/10-YR SIMULATOR)
+def render_reef_lab_08(df_global: pd.DataFrame | None):
+    chapter_heading(
+        "Interactive Simulation — Live Reef Explorer",
+        "Interactive Reef Animation: Food Web, Historical Replay & 5/10-Year Simulator",
+    )
+
+    tab_net, tab_hist, tab_sim = st.tabs(
+        [
+            "Bleaching Stages & Reef Food Web (0–100%)",
+            "Historical Reef Replay (1980–2020)",
+            "5 & 10-Year Ocean Simulator",
+        ]
+    )
+
+    with tab_net:
+        render_reef_network_tank()
+
+    with tab_hist:
+        yearly_summary = get_global_timeline_data(df_global)
+        if yearly_summary is not None and not yearly_summary.empty:
+            yearly_pack = {}
+            for _, r in yearly_summary.iterrows():
+                y_int = int(r["Year"])
+                b_val, s_val, w_val = (
+                    float(r["mean_bleaching"]),
+                    float(r["pct_severe"]),
+                    float(r["pct_world_bleached"]),
+                )
+                d_idx = min(100.0, max(0.0, b_val * 1.7 + s_val * 0.45))
+                st_txt = (
+                    "Healthy Baseline Symbiosis"
+                    if d_idx < 25
+                    else ("Widespread Thermal Bleaching" if d_idx < 65 else "Catastrophic Mass Bleaching")
+                )
+                yearly_pack[y_int] = {
+                    "b": round(b_val, 1),
+                    "s": round(s_val, 1),
+                    "w": round(w_val, 1),
+                    "d": round(d_idx, 1),
+                    "ssta": f"{r['mean_ssta']:+.2f} °C" if pd.notna(r["mean_ssta"]) else "N/A",
+                    "dhw": f"{r['mean_dhw']:.1f} DHW" if pd.notna(r["mean_dhw"]) else "N/A",
+                    "status": st_txt,
+                }
+            years_list = sorted(list(yearly_pack.keys()))
+            default_yr = 1998 if 1998 in years_list else years_list[0]
+            rec0 = yearly_pack[default_yr]
+
+            tl_js = f"""
+            const data = {json.dumps(yearly_pack)};
+            const years = {json.dumps(years_list)};
+            let idx = years.indexOf({default_yr}), playing = false, timer = null;
+            function updateVisual(i) {{
+              idx = i; const yr = years[i], r = data[yr];
+              document.getElementById("tank-disp").innerText = yr;
+              document.getElementById("tank-slider").value = i;
+              document.getElementById("hud-title").innerText = "Year " + yr + " Global Reef State";
+              document.getElementById("hud-sub").innerText = "Sites Affected: " + r.w + "% | Mean Bleaching: " + r.b + "%";
+              document.getElementById("hud-status").innerText = r.status;
+              document.getElementById("kpi-w").innerText = r.w + "%";
+              document.getElementById("kpi-b").innerText = r.b + "%";
+              document.getElementById("kpi-s").innerText = r.s + "%";
+              document.getElementById("kpi-h").innerText = r.ssta + " (" + r.dhw + ")";
+              const g = document.getElementById("hud-gauge-fill");
+              g.style.width = r.w + "%";
+              g.style.background = r.w < 35 ? "#3fa69b" : (r.w < 70 ? "#e5be78" : "#d95b75");
+              paintReefColors(r.d);
+            }}
+            function pause() {{ playing = false; const b = document.getElementById("btn-play"); b.innerText = "Play Timeline"; b.style.background = "#ffb8c6"; if (timer) clearInterval(timer); timer = null; }}
+            function togglePlay() {{
+              if (!playing) {{ playing = true; const b = document.getElementById("btn-play"); b.innerText = "Pause"; b.style.background = "#d95b75"; timer = setInterval(() => updateVisual((idx + 1) % years.length), 1800); }}
+              else pause();
+            }}
+            function onSliderDrag(v) {{ pause(); updateVisual(parseInt(v, 10)); }}
+            function jumpToYear(yr) {{ pause(); const i = years.indexOf(yr); if (i >= 0) updateVisual(i); }}
+            updateVisual(idx);
+            """
+            render_reef_tank(
+                height_px=575,
+                tank_height_px=415,
+                init_title=f"Year {default_yr} Global Reef State",
+                init_sub=f"Sites Affected: {rec0['w']}% | Mean Bleaching: {rec0['b']}%",
+                init_status=rec0["status"],
+                init_gauge_pct=rec0["w"],
+                play_label="Play Timeline",
+                slider_max=len(years_list) - 1,
+                slider_step=1,
+                slider_val=years_list.index(default_yr),
+                disp_text=str(default_yr),
+                quick_label="Key Events:",
+                quick_buttons=[
+                    ("1998 Super El Niño", "jumpToYear(1998)"),
+                    ("2002 Pan-Pacific", "jumpToYear(2002)"),
+                    ("2005 Caribbean", "jumpToYear(2005)"),
+                    ("2010 Global Pulse", "jumpToYear(2010)"),
+                    ("2016 Third Global", "jumpToYear(2016)"),
+                    ("2018 Recovery", "jumpToYear(2018)"),
+                ],
+                kpi_cards=[
+                    ("kpi-w", "Sites Affected (>0%)", f"{rec0['w']}%"),
+                    ("kpi-b", "Mean Bleaching", f"{rec0['b']}%"),
+                    ("kpi-s", "Severe Reefs (≥30%)", f"{rec0['s']}%"),
+                    ("kpi-h", "Heat Anomaly / DHW", f"{rec0['ssta']}"),
+                ],
+                custom_js_logic=tl_js,
+            )
+
+    with tab_sim:
+        presets = {
+            "Tropical Sanctuary": dict(temp=26.4, ph=8.12, enso=8, lanina=4, turb=1.5, do=7.2),
+            "2016 Super El Niño": dict(temp=29.8, ph=7.96, enso=3, lanina=10, turb=4.5, do=5.2),
+            "Acidic & Murky Coast": dict(temp=28.6, ph=7.84, enso=5, lanina=8, turb=8.5, do=4.4),
+            "La Niña Cooling Relief": dict(temp=27.8, ph=8.08, enso=6, lanina=2, turb=2.0, do=6.8),
+        }
+        for p_col, (p_name, p_vals) in zip(st.columns(4), presets.items()):
+            if p_col.button(p_name, key=f"preset_stage_{p_name}", use_container_width=True):
+                st.session_state.update(
+                    {
+                        "sim_temp_stage": p_vals["temp"],
+                        "sim_ph_stage": p_vals["ph"],
+                        "sim_enso_stage": p_vals["enso"],
+                        "sim_lanina_stage": p_vals["lanina"],
+                        "sim_turb_stage": p_vals["turb"],
+                        "sim_do_stage": p_vals["do"],
+                    }
+                )
+
+        def status_badge(ok_cond: bool, warn_cond: bool, ok_txt: str, warn_txt: str, bad_txt: str):
+            cls, txt = (
+                ("badge-safe", ok_txt)
+                if ok_cond
+                else (("badge-warn", warn_txt) if warn_cond else ("badge-danger", bad_txt))
+            )
+            st.markdown(f'<div class="{cls}">{txt}</div>', unsafe_allow_html=True)
+
+        col_sim_ctrl, col_sim_view = st.columns([1.05, 1.5])
+        with col_sim_ctrl:
+            st.markdown("<div class='sim-panel'>", unsafe_allow_html=True)
+            st.markdown("<h3 style='margin:0 0 8px 0;'>Ocean Stress Parameters</h3>", unsafe_allow_html=True)
+
+            sim_temp = st.slider("1. Baseline SST (°C):", 24.0, 33.0, 26.4, 0.2, key="sim_temp_stage")
+            status_badge(sim_temp <= 28.2, sim_temp <= 29.4, "Safe: 24.0–28.2 °C", "Caution: 28.3–29.4 °C", "Danger: > 29.4 °C")
+
+            sim_enso = st.slider("2. El Niño Return (Every N Years):", 2, 12, 8, 1, key="sim_enso_stage")
+            status_badge(sim_enso >= 7, sim_enso >= 5, "Safe: Every 7–12 Yrs", "Caution: Every 5–6 Yrs", "Danger: Every 2–4 Yrs")
+
+            sim_lanina = st.slider("3. La Niña Cooling (Every N Years):", 2, 12, 4, 1, key="sim_lanina_stage")
+            status_badge(sim_lanina <= 5, sim_lanina <= 8, "Safe: Every 2–5 Yrs", "Caution: Every 6–8 Yrs", "Danger: Every 9–12 Yrs")
+
+            sim_ph = st.slider("4. Seawater pH:", 7.70, 8.30, 8.12, 0.02, key="sim_ph_stage")
+            status_badge(sim_ph >= 8.05, sim_ph >= 7.95, "Safe: 8.05–8.25 pH", "Caution: 7.95–8.04 pH", "Danger: < 7.95 pH")
+
+            sim_turb = st.slider("5. Water Turbidity (NTU):", 0.5, 15.0, 1.5, 0.5, key="sim_turb_stage")
+            status_badge(sim_turb <= 2.5, sim_turb <= 5.0, "Safe: ≤ 2.5 NTU", "Caution: 2.6–5.0 NTU", "Danger: > 5.0 NTU")
+
+            sim_do = st.slider("6. Dissolved Oxygen (mg/L):", 3.0, 9.0, 7.2, 0.2, key="sim_do_stage")
+            status_badge(sim_do >= 6.0, sim_do >= 4.5, "Safe: ≥ 6.0 mg/L", "Caution: 4.5–5.9 mg/L", "Danger: < 4.5 mg/L")
+
+            sim_duration = st.radio(
+                "Forecast Horizon:",
+                [5, 10],
+                horizontal=True,
+                key="sim_dur_stage",
+                format_func=lambda x: f"{x}-Year Trajectory",
+            )
+            st.markdown("</div>", unsafe_allow_html=True)
+
+        with col_sim_view:
+            sim_records = simulate_reef(sim_temp, sim_ph, sim_enso, sim_lanina, sim_turb, sim_do, years=sim_duration)
+            final_rec = sim_records[-1]
+            final_c, final_b, final_f = final_rec["cover"], final_rec["bleaching"], final_rec["fish"]
+
+            sim_js = f"""
+            const recs = {json.dumps(sim_records)};
+            let sIdx = 0, playing = false, timer = null;
+            function renderSim(i) {{
+              sIdx = i; const r = recs[i];
+              document.getElementById("tank-slider").value = i;
+              document.getElementById("tank-disp").innerText = "Yr " + r.year;
+              document.getElementById("hud-title").innerText = "Simulated Year " + r.year + " of " + recs.length;
+              document.getElementById("hud-sub").innerText = "Live Coral: " + r.cover + "% | Bleaching: " + r.bleaching + "% | Fish: " + r.fish + "/100";
+              document.getElementById("skpi-c").innerText = r.cover + "%";
+              document.getElementById("skpi-b").innerText = r.bleaching + "%";
+              document.getElementById("skpi-f").innerText = r.fish + "/100";
+              document.getElementById("skpi-t").innerText = r.temp + " °C";
+              const st = document.getElementById("hud-status");
+              st.innerText = r.event + " (" + r.temp + " °C)";
+              st.style.color = r.event.includes("El Niño") ? "#ffb8c6" : (r.event.includes("La Niña") ? "#74c2e1" : "#3fa69b");
+              const g = document.getElementById("hud-gauge-fill");
+              g.style.width = r.cover + "%";
+              g.style.background = r.cover >= 55 ? "#3fa69b" : (r.cover >= 30 ? "#e5be78" : "#d95b75");
+              paintReefColors(Math.min(100, Math.max(0, r.bleaching * 0.78 + (100 - r.cover) * 0.52)));
+            }}
+            function pause() {{ playing = false; const b = document.getElementById("btn-play"); b.innerText = "Replay " + recs.length + "-Yr Sim"; b.style.background = "#ffb8c6"; if (timer) clearInterval(timer); timer = null; }}
+            function startSim() {{
+              if (timer) clearInterval(timer); playing = true;
+              const b = document.getElementById("btn-play"); b.innerText = "Pause Sim"; b.style.background = "#d95b75";
+              renderSim(0);
+              timer = setInterval(() => {{ if (sIdx + 1 < recs.length) renderSim(sIdx + 1); else pause(); }}, 1600);
+            }}
+            function togglePlay() {{ if (!playing) startSim(); else pause(); }}
+            function onSliderDrag(v) {{ pause(); renderSim(parseInt(v, 10)); }}
+            startSim();
+            """
+            render_reef_tank(
+                height_px=520,
+                tank_height_px=365,
+                init_title=f"Simulated Year {sim_duration} of {sim_duration}",
+                init_sub=f"Live Coral: {final_c}% | Bleaching: {final_b}% | Fish: {int(final_f)}/100",
+                init_status=f"{final_rec['event']} ({final_rec['temp']} °C)",
+                init_gauge_pct=final_c,
+                play_label=f"Replay {sim_duration}-Yr Sim",
+                slider_max=len(sim_records) - 1,
+                slider_step=1,
+                slider_val=len(sim_records) - 1,
+                disp_text=f"Yr {sim_duration}",
+                quick_label="",
+                quick_buttons=[],
+                kpi_cards=[
+                    ("skpi-c", "Live Coral Cover", f"{final_c}%"),
+                    ("skpi-b", "Bleaching Risk", f"{final_b}%"),
+                    ("skpi-f", "Fish Index", f"{int(final_f)}/100"),
+                    ("skpi-t", "Water Temp", f"{final_rec['temp']} °C"),
+                ],
+                custom_js_logic=sim_js,
+            )
+
+            sim_df = pd.DataFrame(sim_records)
+            fig_sim = go.Figure()
+            fig_sim.add_trace(
+                go.Scatter(
+                    x=sim_df["year"],
+                    y=sim_df["cover"],
+                    mode="lines+markers",
+                    name="Live Coral Cover (%)",
+                    line=dict(color=PALETTE["turtle_teal"], width=2.8),
+                    marker=dict(size=7.5, color=PALETTE["turtle_teal"]),
+                    hovertemplate="<b>Year %{x}</b><br>Live Coral: %{y:.1f}%<extra></extra>",
+                )
+            )
+            fig_sim.add_trace(
+                go.Scatter(
+                    x=sim_df["year"],
+                    y=sim_df["bleaching"],
+                    mode="lines+markers",
+                    name="Bleaching (%)",
+                    line=dict(color=PALETTE["coral_pink"], width=2.2, dash="dot"),
+                    marker=dict(size=6, color=PALETTE["coral_pink"]),
+                    hovertemplate="<b>Year %{x}</b><br>Bleaching: %{y:.1f}%<extra></extra>",
+                )
+            )
+            fig_sim.add_trace(
+                go.Scatter(
+                    x=sim_df["year"],
+                    y=sim_df["fish"],
+                    mode="lines+markers",
+                    name="Fish Index",
+                    line=dict(color=PALETTE["sand_gold"], width=2.2),
+                    marker=dict(size=6, color=PALETTE["sand_gold"]),
+                    hovertemplate="<b>Year %{x}</b><br>Fish Index: %{y:.0f}/100<extra></extra>",
+                )
+            )
+            fig_sim.update_layout(
+                **make_layout(
+                    height=315,
+                    margin=dict(l=55, r=25, t=78, b=48),
+                    title=dict(text=f"{sim_duration}-Year Simulated Trajectory", y=0.95, font=dict(size=14)),
+                    xaxis=dict(title="Simulated Year", dtick=1, **AXIS_STYLE),
+                    yaxis=dict(title="Score / Percentage (%)", range=[0, 108], **AXIS_STYLE),
+                    legend=dict(orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center"),
+                )
+            )
+            st.plotly_chart(fig_sim, use_container_width=True)
+
+    takeaway_dropdown(
+        "Coral reefs are interconnected ecological networks: as bleaching advances from **0% to 100%**, obligate coral dwellers vanish first around **25–45% bleaching**, followed by coral-feeding fish and apex predators. Long-term survival requires sufficient cooling intervals between El Niño heatwaves alongside alkaline, low-turbidity water."
+    )
+
+
+# ------------------------------------------------------------------------------
+# MAIN APPLICATION — SINGLE STAGE MODE WITH PROGRESS BAR & PREV / NEXT CONTROLS
+# ------------------------------------------------------------------------------
+df_global, df_climate = load_all_datasets()
+
+if "stage_step" not in st.session_state:
+    st.session_state["stage_step"] = 0
+
+n_surveys = f"{df_global['Percent_Bleaching'].notna().sum():,}" if df_global is not None else "0"
+n_countries = f"{df_global['Country_Name'].nunique()}" if df_global is not None else "0"
+n_climate = f"{len(df_climate):,}" if df_climate is not None else "0"
+
+st.markdown(
+    f"""
+    <div class="topbar-wrap">
+        <div>
+            <h1>Coral Reef Bleaching</h1>
+        </div>
+        <div class="topbar-team">Malvi &bull; Ahmad &bull; Ravi &bull; Anas &bull; Claire &bull; Sietske</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-if anim_mode.startswith("Option 1"):
-    if yearly_summary is not None and not yearly_summary.empty:
-        yearly_pack = {}
-        for _, r in yearly_summary.iterrows():
-            y_int = int(r["Year"])
-            b_val, s_val, w_val = float(r["mean_bleaching"]), float(r["pct_severe"]), float(r["pct_world_bleached"])
-            d_idx = min(100.0, max(0.0, b_val * 1.7 + s_val * 0.45))
-            st_txt = "Healthy Baseline Symbiosis" if d_idx < 25 else ("Widespread Thermal Bleaching" if d_idx < 65 else "Catastrophic Planetary Mass Bleaching")
-            yearly_pack[y_int] = {
-                "b": round(b_val, 1), "s": round(s_val, 1), "w": round(w_val, 1), "d": round(d_idx, 1),
-                "surveys": int(r["surveys"]),
-                "ssta": f"{r['mean_ssta']:+.2f} °C" if pd.notna(r["mean_ssta"]) else "N/A",
-                "dhw": f"{r['mean_dhw']:.1f} DHW" if pd.notna(r["mean_dhw"]) else "N/A",
-                "status": st_txt
-            }
-        years_list = sorted(list(yearly_pack.keys()))
-        default_yr = 1998 if 1998 in years_list else years_list[0]
-        rec0 = yearly_pack[default_yr]
+CHAPTERS = [
+    ("Vis 1: Reef Locations", lambda: render_vis_01_malvi(df_global)),
+    ("Vis 2: Ocean Warming", lambda: render_vis_02_ahmad(df_global)),
+    ("Vis 3: Bleaching Timeline", lambda: render_vis_03_ravi(df_global)),
+    ("Vis 4: Habitat & Food Web", lambda: render_vis_04_malvi_habitat(df_climate)),
+    ("Vis 5: Species Richness", lambda: render_vis_05_claire(df_climate)),
+    ("Vis 6: Human Protection", lambda: render_vis_06_sietske(df_global)),
+    ("Vis 7: Scenarios & Bleaching Level", lambda: render_vis_07_anas(df_climate)),
+    ("Live Reef Animation & Simulator", lambda: render_reef_lab_08(df_global)),
+]
 
-        tl_js = f"""
-        const data = {json.dumps(yearly_pack)};
-        const years = {json.dumps(years_list)};
-        let idx = years.indexOf({default_yr}), playing = false, timer = null;
-        function updateVisual(i) {{
-          idx = i; const yr = years[i], r = data[yr];
-          document.getElementById("tank-disp").innerText = yr;
-          document.getElementById("tank-slider").value = i;
-          document.getElementById("hud-title").innerText = "Year " + yr + " Coral Reef (" + r.surveys + " surveys)";
-          document.getElementById("hud-sub").innerText = "World Reefs Bleached: " + r.w + "% | Mean Severity: " + r.b + "%";
-          document.getElementById("hud-status").innerText = r.status;
-          document.getElementById("kpi-w").innerText = r.w + "%";
-          document.getElementById("kpi-b").innerText = r.b + "%";
-          document.getElementById("kpi-s").innerText = r.s + "%";
-          document.getElementById("kpi-h").innerText = r.ssta + " (" + r.dhw + ")";
-          const g = document.getElementById("hud-gauge-fill");
-          g.style.width = r.w + "%";
-          g.style.background = r.w < 35 ? "#00f5d4" : (r.w < 70 ? "#ffd166" : "#ff6b8b");
-          paintReefColors(r.d);
-        }}
-        function pause() {{ playing = false; const b = document.getElementById("btn-play"); b.innerText = "Play Timeline"; b.style.background = "linear-gradient(135deg, #00f5d4 0%, #00b4d8 100%)"; if (timer) clearInterval(timer); timer = null; }}
-        function togglePlay() {{
-          if (!playing) {{ playing = true; const b = document.getElementById("btn-play"); b.innerText = "Pause"; b.style.background = "#ff6b8b"; timer = setInterval(() => updateVisual((idx + 1) % years.length), 2000); }}
-          else pause();
-        }}
-        function onSliderDrag(v) {{ pause(); updateVisual(parseInt(v, 10)); }}
-        function jumpToYear(yr) {{ pause(); const i = years.indexOf(yr); if (i >= 0) updateVisual(i); }}
-        updateVisual(idx);
+total_pages = len(CHAPTERS)
+curr_idx = max(0, min(total_pages - 1, st.session_state["stage_step"]))
+st.session_state["stage_step"] = curr_idx
+progress_pct = ((curr_idx + 1) / total_pages) * 100.0
+curr_label = CHAPTERS[curr_idx][0]
+
+nav_left, nav_mid, nav_right = st.columns([1.15, 4.7, 1.15])
+with nav_left:
+    if st.button("← Previous Page", use_container_width=True, disabled=(curr_idx == 0)):
+        st.session_state["stage_step"] -= 1
+        st.rerun()
+
+with nav_mid:
+    st.markdown(
+        f"""
+        <div class="progress-shell">
+            <div class="progress-header">
+                <span>Page {curr_idx + 1} of {total_pages} — {curr_label}</span>
+                <span>{int(round(progress_pct))}%</span>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" style="width: {progress_pct:.1f}%;"></div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with nav_right:
+    if st.button(
+        "Next Page →",
+        type="primary",
+        use_container_width=True,
+        disabled=(curr_idx == total_pages - 1),
+    ):
+        st.session_state["stage_step"] += 1
+        st.rerun()
+
+CHAPTERS[curr_idx][1]()
+
+with st.expander("Data Provenance, Methodology & Limitations"):
+    st.markdown(
         """
-        render_reef_tank(
-            height_px=605, tank_height_px=440,
-            init_title=f"Year {default_yr} Coral Reef",
-            init_sub=f"World Reefs Bleached: {rec0['w']}% | Mean Severity: {rec0['b']}%",
-            init_status=rec0["status"], init_gauge_pct=rec0["w"],
-            play_label="Play Timeline", slider_max=len(years_list) - 1, slider_step=1, slider_val=years_list.index(default_yr), disp_text=str(default_yr),
-            quick_label="Jump to Event:",
-            quick_buttons=[("1998 Super El Niño", "jumpToYear(1998)"), ("2002 Pan-Pacific", "jumpToYear(2002)"), ("2005 Caribbean", "jumpToYear(2005)"), ("2010 Global Pulse", "jumpToYear(2010)"), ("2016 Third Global", "jumpToYear(2016)"), ("2018 Cool Recovery", "jumpToYear(2018)")],
-            kpi_cards=[("kpi-w", "World Reefs Bleached", f"{rec0['w']}%"), ("kpi-b", "Mean Severity", f"{rec0['b']}%"), ("kpi-s", "Severely Damaged (≥30%)", f"{rec0['s']}%"), ("kpi-h", "Heat Anomaly / DHW", f"{rec0['ssta']}")],
-            custom_js_logic=tl_js,
-        )
-
-        fig_timeline = go.Figure()
-        fig_timeline.add_trace(go.Bar(x=yearly_summary["Year"], y=yearly_summary["pct_world_bleached"], name="World Reefs Bleached (>0%)", marker_color="rgba(0, 245, 212, 0.45)", hovertemplate="<b>Year %{x}</b><br>World Reefs Bleached: %{y:.1f}%<extra></extra>"))
-        fig_timeline.add_trace(go.Scatter(x=yearly_summary["Year"], y=yearly_summary["mean_bleaching"], mode="lines+markers", name="Mean Bleaching (%)", line=dict(color="#f0fdfa", width=2.6), marker=dict(size=7, color="#00f5d4"), hovertemplate="<b>Year %{x}</b><br>Mean Bleaching: %{y:.1f}%<extra></extra>"))
-        fig_timeline.add_trace(go.Scatter(x=yearly_summary["Year"], y=yearly_summary["pct_severe"], mode="lines", name="Severe Share (≥30%)", line=dict(color="#ff6b8b", width=2.2, dash="dash"), hovertemplate="<b>Year %{x}</b><br>Severely Bleached: %{y:.1f}%<extra></extra>"))
-        fig_timeline.update_layout(**make_layout(height=340, margin=dict(l=55, r=25, t=100, b=50), title=dict(text="Percentage of World Coral Reefs Bleached Over Time", y=0.96, x=0.01, xanchor="left", font=dict(size=15, family="Titan One, cursive", color="#00f5d4")), xaxis=dict(title="Year", dtick=4, **AXIS_STYLE), yaxis=dict(title="Percentage (%)", range=[0, 108], **AXIS_STYLE), legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0.5, xanchor="center")))
-        st.plotly_chart(fig_timeline, use_container_width=True)
-
-        render_explanation(
-            context="Global reef surveys aggregated by well-sampled survey years (n ≥ 15).",
-            description="Press Play Timeline (2.0s per year) or drag the slider directly below the tank to watch coral pigmentation and fish abundance respond smoothly.",
-            conclusion="In 1998, 99.7% of surveyed reefs experienced bleaching (43.1% mean severity), whereas cool periods like 2018 saw over 78% remain unbleached."
-        )
-else:
-    stg_js = """
-    let stg = 0, playing = false, timer = null;
-    function updateStage(v) {
-      stg = parseInt(v, 10);
-      document.getElementById("tank-disp").innerText = stg + "%";
-      document.getElementById("tank-slider").value = stg;
-      let title = "Stage 1: Healthy Coral Colony", sub = "Active Symbiosis | Rich Zooxanthellae Pigments", col = "#00f5d4";
-      if (stg >= 25 && stg < 75) { title = "Stage 2: Thermal Bleaching (Still Alive!)"; sub = "Algae Expelled | Clear Tissue Exposes White Skeleton"; col = "#ffd166"; }
-      else if (stg >= 75) { title = "Stage 3: Coral Mortality & Turf Algae"; sub = "Skeleton Smothered by Murky Filamentous Turf Algae"; col = "#ff6b8b"; }
-      document.getElementById("hud-title").innerText = title;
-      document.getElementById("hud-sub").innerText = sub;
-      document.getElementById("hud-status").innerText = stg + "% Degradation Index";
-      const g = document.getElementById("hud-gauge-fill");
-      g.style.width = stg + "%"; g.style.background = col;
-      paintReefColors(stg);
-    }
-    function pause() { playing = false; const b = document.getElementById("btn-play"); b.innerText = "Play Stage Animation"; b.style.background = "linear-gradient(135deg, #00f5d4 0%, #00b4d8 100%)"; if (timer) clearInterval(timer); timer = null; }
-    function togglePlay() {
-      if (!playing) { playing = true; const b = document.getElementById("btn-play"); b.innerText = "Pause"; b.style.background = "#ff6b8b"; timer = setInterval(() => updateStage(stg + 10 > 100 ? 0 : stg + 10), 1800); }
-      else pause();
-    }
-    function onSliderDrag(v) { pause(); updateStage(v); }
-    function jumpStage(v) { pause(); updateStage(v); }
-    updateStage(0);
-    """
-    render_reef_tank(
-        height_px=540, tank_height_px=440,
-        init_title="Stage 1: Healthy Coral Colony", init_sub="Active Symbiosis | Rich Zooxanthellae Pigments", init_status="0% Degradation Index", init_gauge_pct=0,
-        play_label="Play Stage Animation", slider_max=100, slider_step=2, slider_val=0, disp_text="0%",
-        quick_label="Jump to Stage:",
-        quick_buttons=[("Healthy (0%)", "jumpStage(0)"), ("Pale Stress (25%)", "jumpStage(25)"), ("Bleached (50%)", "jumpStage(50)"), ("Necrosis (75%)", "jumpStage(75)"), ("Dead Algae (100%)", "jumpStage(100)")],
-        kpi_cards=[],
-        custom_js_logic=stg_js,
+- **Primary Empirical Dataset (`global_bleaching_environmental.csv`):** Biological and Chemical Oceanography Data Management Office (BCO-DMO) global coral bleaching and environmental database (1980–2020, $34,515$ valid bleaching observations across $91$ countries), paired with NOAA Coral Reef Watch satellite thermal metrics (`SSTA`, `SSTA_DHW`).
+- **Secondary Climate & Biodiversity Dataset (`realistic_ocean_climate_dataset.csv`):** Multi-region ocean climate benchmark (2015–2023, $500$ observations across $7$ coral reef regions) linking Sea Surface Temperature (`SST`), `pH Level`, `Bleaching Severity`, and `Species Observed`.
+- **Methodological Limitations & Sampling Bias:** Early survey coverage prior to 1998 had smaller annual sample sizes, which can inflate single-year mean bleaching percentages. All annual aggregates in Visualization 3 filter out sparse years with fewer than 15 surveys so year-to-year comparisons remain reliable.
+        """
     )
-
-    st.markdown("<p style='font-size:1.35rem;font-weight:900;color:#f0fdfa;font-family:Titan One,cursive;margin:18px 0 14px 0;'>The Three Biological Stages of Coral Health:</p>", unsafe_allow_html=True)
-    for col_box, (accent, stg, sub_h, col_txt, desc_txt, dhw_t, share_t) in zip(st.columns(3), [
-        ("#00f5d4", "Stage 1: Healthy", "Active Symbiosis", "Color: Vibrant Pink, Gold & Teal", "Symbiotic algae live inside coral tissue, providing vivid color and 90% of daily energy via sunlight.", "0–2 °C-weeks", "40.2% of surveys"),
-        ("#ffd166", "Stage 2: Bleached", "Algae Expelled (Alive!)", "Color: Stark Ghost-White", "Heat stress forces corals to expel algae, revealing the white calcium skeleton. Starving, yet still recoverable!", "4–8 °C-weeks", "35.7% of surveys"),
-        ("#ff6b8b", "Stage 3: Dead", "Algal Smothering", "Color: Murky Olive & Grey", "Prolonged heat kills coral polyps. Fuzzy brown turf algae permanently overgrow the dead skeleton.", "≥ 8 °C-weeks", "24.1% of surveys"),
-    ]):
-        with col_box:
-            st.markdown(f"""<div style="background:rgba(4,24,48,0.96);border:2px solid rgba(0,245,212,0.58);border-top:5px solid {accent};border-radius:18px;padding:18px 20px;height:100%;box-shadow:0 8px 22px rgba(0,10,24,0.55);">
-                <div style="color:{accent};font-size:0.9rem;font-weight:900;text-transform:uppercase;font-family:Titan One,cursive;">{stg}</div>
-                <h4 style="margin:4px 0 8px 0;color:#f0fdfa;font-size:1.18rem;font-family:Fredoka,sans-serif;">{sub_h}</h4>
-                <div style="font-size:0.92rem;color:{accent};font-weight:700;margin-bottom:6px;">{col_txt}</div>
-                <p style="font-size:0.88rem;color:#f1f5f9;line-height:1.5;margin-bottom:12px;">{desc_txt}</p>
-                <div style="background:rgba(8,42,78,0.98);padding:10px 12px;border-radius:12px;font-size:0.84rem;color:#bae6fd;"><b style="color:#ffffff;">Heat Stress:</b> {dhw_t}<br><b style="color:#ffffff;">Global Share:</b> {share_t}</div>
-            </div>""", unsafe_allow_html=True)
-
-    render_explanation(
-        context="Field scientists classify reef condition visually across healthy colonies, bleached-but-living skeletons, and algae-covered dead rubble.",
-        description="Use the slider below the tank or press Play Stage Animation (1.8s per step) to watch smooth color transitions across the 0%–100% degradation continuum.",
-        conclusion="Bleached corals are alive and can recover within 2–4 weeks if waters cool, whereas crossing 8 °C-weeks causes permanent mortality."
-    )
-
-# 09. PLAY WITH THE CORAL REEF SIMULATOR
-section_header("sec-9", "Interactive Reef Sandbox", "09. Play with the Coral Reef: 5 & 10-Year Ecosystem Simulator")
-st.markdown("<p style='color:#bae6fd;font-size:1.06rem;font-weight:700;margin:-4px 0 16px 0;'>Take command of the ocean! Tune <b>heat, El Niño frequency, La Niña cooling relief, ocean pH, water runoff, and oxygen</b>—check the safe vs. dangerous boundaries—then hit <b>Run Ocean Simulation</b> to watch 5 or 10 years unfold live in the reef tank!</p>", unsafe_allow_html=True)
-
-presets = {
-    "Tropical Sanctuary": dict(temp=26.4, ph=8.12, enso=8, lanina=4, turb=1.5, do=7.2),
-    "2016 Super El Niño Assault": dict(temp=29.8, ph=7.96, enso=3, lanina=10, turb=4.5, do=5.2),
-    "Acidic & Murky Coast": dict(temp=28.6, ph=7.84, enso=5, lanina=8, turb=8.5, do=4.4),
-    "La Niña Cooling Rescue": dict(temp=27.8, ph=8.08, enso=6, lanina=2, turb=2.0, do=6.8),
-}
-for p_col, (p_name, p_vals) in zip(st.columns(4), presets.items()):
-    if p_col.button(p_name, key=f"preset_{p_name}", use_container_width=True):
-        st.session_state.update({
-            "sim_temp_slider": p_vals["temp"], "sim_ph_slider": p_vals["ph"],
-            "sim_enso_slider": p_vals["enso"], "sim_lanina_slider": p_vals["lanina"],
-            "sim_turb_slider": p_vals["turb"], "sim_do_slider": p_vals["do"],
-        })
-
-def status_badge(ok_cond: bool, warn_cond: bool, ok_txt: str, warn_txt: str, bad_txt: str):
-    cls, txt = ("badge-safe", ok_txt) if ok_cond else (("badge-warn", warn_txt) if warn_cond else ("badge-danger", bad_txt))
-    st.markdown(f'<div class="{cls}">{txt}</div>', unsafe_allow_html=True)
-
-col_sim_ctrl, col_sim_view = st.columns([1.08, 1.48])
-
-with col_sim_ctrl:
-    st.markdown("<div style='background:rgba(4,24,48,0.96);border:2.5px solid rgba(0,245,212,0.68);border-radius:20px;padding:18px 20px;box-shadow:0 8px 24px rgba(0,10,24,0.58);'>", unsafe_allow_html=True)
-    st.markdown("<h3 style='margin:0 0 10px 0;font-family:Titan One,cursive;color:#00f5d4;'>Ocean Control Dials</h3>", unsafe_allow_html=True)
-
-    sim_temp = st.slider("1. Ocean Heat / Baseline Temp (°C):", 24.0, 33.0, 26.4, 0.2, key="sim_temp_slider")
-    status_badge(sim_temp <= 28.2, sim_temp <= 29.4, "Recommended: 24.0–28.2 °C (Thriving Symbiosis)", "Caution: 28.3–29.4 °C (Thermal Watch)", "Dangerous: > 29.4 °C (Severe Bleaching)")
-
-    sim_enso = st.slider("2. El Niño Heatwave Frequency (Every N Years):", 2, 12, 8, 1, key="sim_enso_slider")
-    status_badge(sim_enso >= 7, sim_enso >= 5, "Recommended: Every 7–12 Yrs (Full Recovery Window)", "Caution: Every 5–6 Yrs (Tight Recovery)", "Dangerous: Every 2–4 Yrs (Chronic Heat Collapse)")
-
-    sim_lanina = st.slider("3. La Niña Cooling Relief (Every N Years):", 2, 12, 4, 1, key="sim_lanina_slider")
-    status_badge(sim_lanina <= 5, sim_lanina <= 8, "Recommended: Every 2–5 Yrs (Frequent Cool Relief)", "Caution: Every 6–8 Yrs (Moderate Relief)", "Dangerous: Every 9–12 Yrs (Rare Cooling)")
-
-    sim_ph = st.slider("4. Seawater pH Level (Acidification):", 7.70, 8.30, 8.12, 0.02, key="sim_ph_slider")
-    status_badge(sim_ph >= 8.05, sim_ph >= 7.95, "Recommended: 8.05–8.25 pH (Strong Skeleton Growth)", "Caution: 7.95–8.04 pH (Slower Calcification)", "Dangerous: < 7.95 pH (Corrosive Acid Stress)")
-
-    sim_turb = st.slider("5. Water Turbidity & Runoff (NTU):", 0.5, 15.0, 1.5, 0.5, key="sim_turb_slider")
-    status_badge(sim_turb <= 2.5, sim_turb <= 5.0, "Recommended: ≤ 2.5 NTU (Crystal Clear Sunlight)", "Caution: 2.6–5.0 NTU (Cloudy Runoff)", "Dangerous: > 5.0 NTU (Sediment Smothers Reef)")
-
-    sim_do = st.slider("6. Dissolved Oxygen (mg/L):", 3.0, 9.0, 7.2, 0.2, key="sim_do_slider")
-    status_badge(sim_do >= 6.0, sim_do >= 4.5, "Recommended: ≥ 6.0 mg/L (Rich Marine Respiration)", "Caution: 4.5–5.9 mg/L (Low-Oxygen Stress)", "Dangerous: < 4.5 mg/L (Hypoxic Dead Zone)")
-
-    sim_duration = st.radio("Simulation Duration:", [5, 10], horizontal=True, key="sim_duration_radio", format_func=lambda x: f"{x}-Year Forecast")
-    st.button("Run Ocean Simulation", key="btn_run_sim", use_container_width=True)
-    st.markdown("</div>", unsafe_allow_html=True)
-
-with col_sim_view:
-    sim_records = simulate_reef(sim_temp, sim_ph, sim_enso, sim_lanina, sim_turb, sim_do, years=sim_duration)
-    final_rec = sim_records[-1]
-    final_c, final_b, final_f = final_rec["cover"], final_rec["bleaching"], final_rec["fish"]
-
-    sim_js = f"""
-    const recs = {json.dumps(sim_records)};
-    let sIdx = 0, playing = false, timer = null;
-    function renderSim(i) {{
-      sIdx = i; const r = recs[i];
-      document.getElementById("tank-slider").value = i;
-      document.getElementById("tank-disp").innerText = "Yr " + r.year;
-      document.getElementById("hud-title").innerText = "Simulated Year " + r.year + " of " + recs.length;
-      document.getElementById("hud-sub").innerText = "Live Coral: " + r.cover + "% | Bleaching: " + r.bleaching + "% | Fish: " + r.fish + "/100";
-      document.getElementById("skpi-c").innerText = r.cover + "%";
-      document.getElementById("skpi-b").innerText = r.bleaching + "%";
-      document.getElementById("skpi-f").innerText = r.fish + "/100";
-      document.getElementById("skpi-t").innerText = r.temp + " °C";
-      const st = document.getElementById("hud-status");
-      st.innerText = r.event + " (" + r.temp + " °C)";
-      st.style.color = r.event.includes("El Nino") ? "#ff6b8b" : (r.event.includes("La Nina") ? "#38bdf8" : "#00f5d4");
-      const g = document.getElementById("hud-gauge-fill");
-      g.style.width = r.cover + "%";
-      g.style.background = r.cover >= 55 ? "#00f5d4" : (r.cover >= 30 ? "#ffd166" : "#ff6b8b");
-      paintReefColors(Math.min(100, Math.max(0, r.bleaching * 0.78 + (100 - r.cover) * 0.52)));
-    }}
-    function pause() {{ playing = false; const b = document.getElementById("btn-play"); b.innerText = "Replay " + recs.length + "-Yr Sim"; b.style.background = "linear-gradient(135deg, #00f5d4 0%, #00b4d8 100%)"; if (timer) clearInterval(timer); timer = null; }}
-    function startSim() {{
-      if (timer) clearInterval(timer); playing = true;
-      const b = document.getElementById("btn-play"); b.innerText = "Pause Sim"; b.style.background = "#ff6b8b";
-      renderSim(0);
-      timer = setInterval(() => {{ if (sIdx + 1 < recs.length) renderSim(sIdx + 1); else pause(); }}, 1700);
-    }}
-    function togglePlay() {{ if (!playing) startSim(); else pause(); }}
-    function onSliderDrag(v) {{ pause(); renderSim(parseInt(v, 10)); }}
-    startSim();
-    """
-    render_reef_tank(
-        height_px=555, tank_height_px=390,
-        init_title=f"Simulated Year {sim_duration} of {sim_duration}",
-        init_sub=f"Live Coral: {final_c}% | Bleaching: {final_b}% | Fish: {int(final_f)}/100",
-        init_status=f"{final_rec['event']} ({final_rec['temp']} °C)",
-        init_gauge_pct=final_c,
-        play_label=f"Replay {sim_duration}-Yr Sim",
-        slider_max=len(sim_records) - 1, slider_step=1, slider_val=len(sim_records) - 1,
-        disp_text=f"Yr {sim_duration}",
-        quick_label="", quick_buttons=[],
-        kpi_cards=[("skpi-c", "Live Coral Cover", f"{final_c}%"), ("skpi-b", "Bleaching Risk", f"{final_b}%"), ("skpi-f", "Fish Life Index", f"{int(final_f)}/100"), ("skpi-t", "Water Temp", f"{final_rec['temp']} °C")],
-        custom_js_logic=sim_js,
-    )
-
-    if final_c >= 60.0:
-        sim_verdict = f"Thriving Reef Sanctuary ({final_c:.1f}% live cover): Balanced temperatures, alkaline pH, and periodic La Niña cooling let symbiotic algae flourish and fish biodiversity reach {final_f:.0f}/100."
-    elif final_c >= 30.0:
-        sim_verdict = f"Stressed Reef Community ({final_c:.1f}% live cover): Intermittent El Niño heat pulses and water stress trimmed coral cover and reduced reef fish richness to {final_f:.0f}/100."
-    else:
-        sim_verdict = f"Ecosystem Collapse ({final_c:.1f}% live cover): Frequent heatwaves, acidification, or murky runoff overwhelmed coral recovery, leaving algae-covered rubble and a fish score of {final_f:.0f}/100."
-
-    sim_df = pd.DataFrame(sim_records)
-    fig_sim = go.Figure()
-    fig_sim.add_trace(go.Scatter(x=sim_df["year"], y=sim_df["cover"], mode="lines+markers", name="Live Coral Cover (%)", line=dict(color="#00f5d4", width=3.2), marker=dict(size=8, color="#00f5d4"), hovertemplate="<b>Year %{x}</b><br>Live Coral: %{y:.1f}%<extra></extra>"))
-    fig_sim.add_trace(go.Scatter(x=sim_df["year"], y=sim_df["bleaching"], mode="lines+markers", name="Bleaching (%)", line=dict(color="#ff6b8b", width=2.4, dash="dot"), marker=dict(size=6, color="#ff6b8b"), hovertemplate="<b>Year %{x}</b><br>Bleaching: %{y:.1f}%<extra></extra>"))
-    fig_sim.add_trace(go.Scatter(x=sim_df["year"], y=sim_df["fish"], mode="lines+markers", name="Fish Index", line=dict(color="#ffd166", width=2.2), marker=dict(size=6, color="#ffd166"), hovertemplate="<b>Year %{x}</b><br>Fish Index: %{y:.0f}/100<extra></extra>"))
-    fig_sim.update_layout(**make_layout(height=330, margin=dict(l=55, r=25, t=100, b=50), title=dict(text=f"{sim_duration}-Year Simulated Ecosystem Trajectory", y=0.96, x=0.01, xanchor="left", font=dict(size=15, family="Titan One, cursive", color="#00f5d4")), xaxis=dict(title="Simulated Year", dtick=1, **AXIS_STYLE), yaxis=dict(title="Score / Percentage (%)", range=[0, 108], **AXIS_STYLE), legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0.5, xanchor="center")))
-    st.plotly_chart(fig_sim, use_container_width=True)
-
-    st.markdown(f'<div class="narrative-box"><p><span class="narrative-label">Simulation Outcome:</span> {sim_verdict}</p></div>', unsafe_allow_html=True)
