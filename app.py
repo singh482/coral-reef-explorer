@@ -14,7 +14,7 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# DATA CONFIGURATION (EMPIRICAL DATASETS ONLY — NO SYNTHETIC DATA)
+# DATA CONFIGURATION (EMPIRICAL BCO-DMO + BENCHMARK CLIMATE DATASET)
 # ==============================================================================
 GLOBAL_DATA_FILES = ["global_bleaching_environmental.csv", "coral.csv"]
 CLIMATE_DATA_FILES = ["realistic_ocean_climate_dataset.csv"]
@@ -59,7 +59,7 @@ def load_and_merge_csvs(file_list: list[str], numeric_cols: list[str]) -> pd.Dat
                 columns={k: v for k, v in COLUMN_ALIASES.items() if k in df.columns and v not in df.columns}
             )
             frames.append(df)
-            if fname == "global_bleaching_environmental.csv" and len(file_list) == 2 and file_list[1] == "coral.csv":
+            if fname == "global_bleaching_environmental.csv":
                 break
     if not frames:
         return None
@@ -99,7 +99,10 @@ def load_all_datasets():
         df_climate["Severity_Clean"] = df_climate["Bleaching Severity"].fillna("None").astype(str)
         sev_map = {"None": 0, "Low": 1, "Medium": 2, "Moderate": 2, "High": 3, "Severe": 4}
         df_climate["Bleaching_Level_Num"] = df_climate["Severity_Clean"].map(sev_map).fillna(0).astype(int)
-        df_climate["Heatwave_Num"] = df_climate["Marine Heatwave"].astype(bool).astype(int)
+        if "Marine Heatwave" in df_climate.columns:
+            df_climate["Heatwave_Num"] = (
+                df_climate["Marine Heatwave"].astype(str).str.strip().str.lower().isin(["true", "1", "yes"]).astype(int)
+            )
     return df_global, df_climate
 
 
@@ -465,8 +468,7 @@ def takeaway_dropdown(text: str):
 # ------------------------------------------------------------------------------
 def render_reef_network_tank():
     """
-    Interactive SVG & D3-style Caribbean Reef Food Web + 0-100% Bleaching Simulation.
-    Styled in the Deep Royal Ocean (#0c3c78 / #092c59) theme to match Historical Reef Replay.
+    Conceptual Interactive SVG Caribbean Reef Food Web + 0-100% Bleaching Cascade Simulation.
     """
     html_code = """
     <!DOCTYPE html>
@@ -499,7 +501,6 @@ def render_reef_network_tank():
           display: block;
           user-select: none;
         }
-        /* Top Floating HUD Cards (matching Historical Reef Replay) */
         .hud-top {
           position: absolute;
           top: 14px;
@@ -584,7 +585,6 @@ def render_reef_network_tank():
           color: #d6e7f7;
           margin-top: 3px;
         }
-        /* Controls Footer (matching Historical Reef Replay) */
         .controls-panel {
           background: #092c59;
           border-top: 1px solid rgba(168, 205, 224, 0.22);
@@ -750,11 +750,10 @@ def render_reef_network_tank():
     <body>
       <div class="sim-card">
         <div class="tank-wrap">
-          <!-- Top Floating HUD -->
           <div class="hud-top">
             <div class="hud-panel" id="legend-box">
               <div class="legend-header">
-                <span class="legend-title">Legend &amp; Sources</span>
+                <span class="legend-title">Conceptual Food-Web Legend</span>
                 <span id="legend-details" style="display:inline-flex; flex-wrap:wrap; gap:10px; align-items:center;">
                   <span class="legend-item"><span style="border-bottom:2px dashed #ffb8c6; width:14px; display:inline-block;"></span> Direct: Eats reef builder</span>
                   <span class="legend-item"><span style="border-bottom:2px dotted #a8cde0; width:14px; display:inline-block;"></span> Indirect: Eats prey</span>
@@ -767,17 +766,16 @@ def render_reef_network_tank():
                 <button class="toggle-btn" id="toggle-legend-btn" onclick="toggleLegend()">Hide</button>
               </div>
               <div class="source-sub" id="legend-source">
-                Source: Caribbean Reef Trophic Web (241 guilds, 3,895 links; 37 shown)
+                Conceptual Ecological Cascade Model (37 representative Caribbean reef guilds across 4 trophic levels)
               </div>
             </div>
 
             <div class="hud-panel status-pill">
               <div class="status-main" id="hud-status-title">Living Reef: 100% Connected</div>
-              <div class="status-sub" id="hud-status-sub">All 37 guilds active (241 total)</div>
+              <div class="status-sub" id="hud-status-sub">All 37 guilds active</div>
             </div>
           </div>
 
-          <!-- Deep Ocean SVG Food Web Tank -->
           <svg id="reef-web-svg" viewBox="0 0 1160 540" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <linearGradient id="deepWaterGrad" x1="0" y1="0" x2="0" y2="1">
@@ -800,12 +798,10 @@ def render_reef_network_tank():
               </linearGradient>
             </defs>
 
-            <!-- Background Ocean Layers (Matches Historical Reef Replay) -->
             <rect x="0" y="0" width="1160" height="540" fill="url(#deepWaterGrad)"/>
             <path d="M0,125 Q290,105 580,125 T1160,125 L1160,340 L0,340 Z" fill="url(#waterBandMid)"/>
             <path d="M0,255 Q340,235 680,255 T1160,255 L1160,480 L0,480 Z" fill="#072247" opacity="0.45"/>
 
-            <!-- Subtle Ambient Bubbles -->
             <g fill="#a8cde0" opacity="0.22">
               <circle cx="145" cy="180" r="3"/>
               <circle cx="430" cy="145" r="2.5"/>
@@ -815,43 +811,36 @@ def render_reef_network_tank():
               <circle cx="265" cy="335" r="3"/>
             </g>
 
-            <!-- Trophic Tier Headers -->
             <text x="275" y="92" class="tier-label">Apex and Pelagic Predators (TL 3.5–4.2)</text>
             <text x="275" y="185" class="tier-label">Mid-Trophic Reef Predators (TL 3.2–3.7)</text>
             <text x="275" y="276" class="tier-label">Reef Herbivores, Omnivores and Turtles (TL 2.0–3.1)</text>
             <text x="275" y="365" class="tier-label">Benthic Invertebrates and Specialists (TL 2.0–2.7)</text>
 
-            <!-- Network Trophic Links Layer -->
             <g id="links-layer"></g>
 
-            <!-- Sandy Seabed & Reef Mound (Matches Historical Reef Replay Palette) -->
             <path d="M0,492 Q290,478 580,490 T1160,484 L1160,540 L0,540 Z" fill="url(#sandBedGrad)"/>
             <path d="M452,492 Q580,432 710,492 Z" fill="url(#moundGrad)"/>
 
-            <!-- Benthic Foundation Organisms Layer -->
             <g id="benthic-layer"></g>
-
-            <!-- Swimming & Benthic Fauna Nodes Layer -->
             <g id="nodes-layer"></g>
           </svg>
         </div>
 
-        <!-- Bottom Interactive Controls & KPIs -->
         <div class="controls-panel">
           <div class="narrative-banner" id="narrative-text">
-            0% Bleached (0.0 DHW): Healthy reef — calcifying corals and seagrasses anchor all 37 guilds (241 total).
+            0% Bleached (0.0 DHW): Healthy reef — calcifying corals and seagrasses anchor all 37 guilds.
           </div>
 
           <div class="slider-row">
             <button class="play-btn" id="play-btn" onclick="toggleAutoPlay()">Play Auto-Cycle</button>
-            <span class="slider-label">Bleaching Severity (0–100%):</span>
+            <span class="slider-label">Simulated Bleaching (0–100%):</span>
             <input type="range" id="bleach-slider" min="0" max="100" value="0" oninput="onSliderInput(this.value)"/>
-            <span class="dhw-readout" id="dhw-readout">0% (0.0 DHW)</span>
+            <span class="dhw-readout" id="dhw-readout">0% (~0.0 DHW)</span>
           </div>
 
           <div class="preset-row">
             <div class="preset-group">
-              <span class="preset-title">Jump to Bleaching %:</span>
+              <span class="preset-title">Jump to Stage:</span>
               <button class="preset-btn active" data-val="0" onclick="setBleaching(0)">0% Healthy</button>
               <button class="preset-btn" data-val="25" onclick="setBleaching(25)">25% Early Stress</button>
               <button class="preset-btn" data-val="50" onclick="setBleaching(50)">50% Algal Shift</button>
@@ -865,16 +854,16 @@ def render_reef_network_tank():
 
           <div class="kpi-grid">
             <div class="kpi-box">
-              <div class="kpi-label">Bleached Reefs</div>
+              <div class="kpi-label">Simulated Bleaching</div>
               <div class="kpi-val" id="kpi-bleach" style="color:#ffb8c6;">0%</div>
             </div>
             <div class="kpi-box">
-              <div class="kpi-label">Thermal Stress</div>
+              <div class="kpi-label">Est. Thermal Stress</div>
               <div class="kpi-val" id="kpi-dhw" style="color:#e5be78;">0.0 DHW</div>
             </div>
             <div class="kpi-box">
-              <div class="kpi-label">Surviving Guilds (Shown / Web)</div>
-              <div class="kpi-val" id="kpi-guilds" style="color:#3fa69b;">37 / 37 (~241 / 241)</div>
+              <div class="kpi-label">Surviving Guilds</div>
+              <div class="kpi-val" id="kpi-guilds" style="color:#3fa69b;">37 / 37 (100%)</div>
             </div>
             <div class="kpi-box">
               <div class="kpi-label">Intact Trophic Links</div>
@@ -894,7 +883,6 @@ def render_reef_network_tank():
         ];
 
         const SPECIES = [
-          // Tier 1: Apex & Pelagic Predators (TL 3.5-4.2)
           { id: "nurse_shark", name: "Nurse Shark", tier: 1, x: 325, y: 118, threshold: 78, color: "#9fb3c8", shape: "shark", prey: ["french_grunt", "squirrelfish", "octopus", "lobster"] },
           { id: "amberjack", name: "Amberjack", tier: 1, x: 430, y: 132, threshold: 74, color: "#8fb8de", shape: "fish", prey: ["squirrelfish", "damselfish", "blenny"] },
           { id: "reef_snapper", name: "Reef Snapper", tier: 1, x: 525, y: 118, threshold: 70, color: "#e07a7a", shape: "fish", prey: ["french_grunt", "blenny", "lobster", "shrimp"] },
@@ -902,7 +890,6 @@ def render_reef_network_tank():
           { id: "grouper", name: "Nassau Grouper", tier: 1, x: 735, y: 118, threshold: 68, color: "#d4a373", shape: "fish", prey: ["squirrelfish", "hogfish", "octopus", "lobster"] },
           { id: "reef_shark", name: "Caribbean Reef Shark", tier: 1, x: 840, y: 132, threshold: 82, color: "#8ea4bd", shape: "shark", prey: ["wrasse", "moray", "eagle_ray", "parrotfish"] },
 
-          // Tier 2: Mid-Trophic Reef Predators (TL 3.2-3.7)
           { id: "french_grunt", name: "French Grunt", tier: 2, x: 300, y: 210, threshold: 62, color: "#e5be78", shape: "fish", prey: ["polychaete", "urchin", "shrimp"] },
           { id: "squirrelfish", name: "Squirrelfish", tier: 2, x: 365, y: 224, threshold: 60, color: "#e06d6d", shape: "fish", prey: ["polychaete", "lobster", "shrimp"] },
           { id: "wrasse", name: "Reef Wrasse", tier: 2, x: 425, y: 210, threshold: 58, color: "#6ba4d9", shape: "fish", prey: ["urchin", "gastropod", "corallivore_snail"] },
@@ -914,7 +901,6 @@ def render_reef_network_tank():
           { id: "trumpetfish", name: "Trumpetfish", tier: 2, x: 800, y: 210, threshold: 58, color: "#c9b37e", shape: "barracuda", prey: ["damselfish", "blenny", "shrimp"] },
           { id: "red_hind", name: "Red Hind", tier: 2, x: 865, y: 224, threshold: 62, color: "#d96b6b", shape: "fish", prey: ["lobster", "shrimp", "blenny"] },
 
-          // Tier 3: Reef Herbivores, Omnivores & Turtles (TL 2.0-3.1)
           { id: "green_turtle", name: "Green Sea Turtle", tier: 3, x: 300, y: 300, threshold: 84, color: "#68b684", shape: "turtle", prey: ["seagrass", "algae"] },
           { id: "filefish", name: "Filefish", tier: 3, x: 352, y: 314, threshold: 48, color: "#9ec488", shape: "fish", prey: ["seafans", "algae", "sponges"] },
           { id: "cowfish", name: "Cowfish", tier: 3, x: 404, y: 300, threshold: 52, color: "#d4c36a", shape: "fish", prey: ["sponges", "algae", "seagrass"] },
@@ -928,7 +914,6 @@ def render_reef_network_tank():
           { id: "sergeant_major", name: "Sergeant Major", tier: 3, x: 820, y: 300, threshold: 52, color: "#e0b85c", shape: "fish", prey: ["algae", "corals"] },
           { id: "hawksbill", name: "Hawksbill Turtle", tier: 3, x: 872, y: 314, threshold: 76, color: "#7cc47f", shape: "turtle", prey: ["sponges", "corals"] },
 
-          // Tier 4: Benthic Invertebrates & Specialists (TL 2.0-2.7)
           { id: "polychaete", name: "Corallivorous Polychaete", tier: 4, x: 300, y: 392, threshold: 38, color: "#c98bb8", shape: "worm", prey: ["corals"] },
           { id: "urchin", name: "Diadema Urchin", tier: 4, x: 372, y: 406, threshold: 68, color: "#9b87f5", shape: "urchin", prey: ["algae", "seagrass"] },
           { id: "pencil_urchin", name: "Pencil Urchin", tier: 4, x: 444, y: 392, threshold: 52, color: "#b59e6b", shape: "urchin", prey: ["corals", "algae"] },
@@ -945,7 +930,6 @@ def render_reef_network_tank():
         BENTHIC.forEach(b => nodeMap[b.id] = b);
         SPECIES.forEach(s => nodeMap[s.id] = s);
 
-        // Build all trophic links
         const LINKS = [];
         SPECIES.forEach(sp => {
           sp.prey.forEach(preyId => {
@@ -1004,7 +988,6 @@ def render_reef_network_tank():
           const benthicLayer = document.getElementById("benthic-layer");
           const nodesLayer = document.getElementById("nodes-layer");
 
-          // Render links
           LINKS.forEach(lk => {
             const s = nodeMap[lk.source];
             const t = nodeMap[lk.target];
@@ -1022,9 +1005,7 @@ def render_reef_network_tank():
             linksLayer.appendChild(line);
           });
 
-          // Render Benthic Foundation Illustrations (Deep Ocean + Coral/Teal/Gold palette)
           benthicLayer.innerHTML = `
-            <!-- Seagrasses (Left & Right meadows) -->
             <g id="node-seagrass" class="species-node" transform="translate(405, 488)">
               <path d="M-38,0 Q-42,-28 -34,-50 M-28,0 Q-24,-34 -30,-56 M-18,0 Q-22,-30 -14,-52 M-8,0 Q-4,-36 -10,-58 M2,0 Q-2,-28 6,-48 M12,0 Q16,-34 10,-55 M24,0 Q20,-26 28,-46"
                     stroke="#68b684" stroke-width="3.2" fill="none" stroke-linecap="round"/>
@@ -1035,7 +1016,6 @@ def render_reef_network_tank():
                     stroke="#68b684" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.88"/>
             </g>
 
-            <!-- Sponges (Barrel sponges) -->
             <g id="node-sponges" class="species-node" transform="translate(486, 484)">
               <rect x="-15" y="-26" width="12" height="26" rx="3" fill="#e59838"/>
               <ellipse cx="-9" cy="-26" rx="6" ry="2.2" fill="#092c59"/>
@@ -1044,7 +1024,6 @@ def render_reef_network_tank():
               <text x="0" y="26" class="benthic-label">Sponges</text>
             </g>
 
-            <!-- Stony Corals (Brain + Staghorn in Coral Pink/Rose) -->
             <g id="node-corals" class="species-node" transform="translate(542, 480)">
               <path id="coral-brain" d="M-26,0 A20,18 0 0,1 14,0 Z" fill="#d95b75"/>
               <path id="coral-stag" d="M2,0 L2,-28 M2,-14 L-10,-25 M2,-18 L14,-29 M14,-29 L19,-37 M-10,-25 L-15,-34"
@@ -1052,14 +1031,12 @@ def render_reef_network_tank():
               <text x="0" y="30" class="benthic-label">Stony Corals</text>
             </g>
 
-            <!-- Algae / Turf (Expands as corals bleach!) -->
             <g id="node-algae" class="species-node" transform="translate(598, 480)">
               <path id="algae-tuft" d="M-16,0 Q-20,-18 -12,-28 Q-6,-15 -2,0 Q2,-22 10,-30 Q16,-16 14,0 Z"
                     fill="#3fa69b" opacity="0.88"/>
               <text x="0" y="30" class="benthic-label">Algae / Turf</text>
             </g>
 
-            <!-- Sea Fans (Gorgonians) -->
             <g id="node-seafans" class="species-node" transform="translate(652, 482)">
               <path d="M0,0 L0,-32 M0,-10 Q-14,-16 -16,-28 M0,-16 Q14,-20 16,-32 M0,-22 Q-10,-28 -10,-36 M0,-25 Q10,-30 10,-38"
                     stroke="#9b87f5" stroke-width="3" fill="none" stroke-linecap="round"/>
@@ -1074,7 +1051,6 @@ def render_reef_network_tank():
             el.addEventListener("click", () => toggleNodeManual(b.id));
           });
 
-          // Render Fauna Nodes
           SPECIES.forEach(sp => {
             const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
             g.setAttribute("id", `node-${sp.id}`);
@@ -1107,11 +1083,10 @@ def render_reef_network_tank():
 
         function updateVisuals() {
           const dhw = (bleachingPct * 0.16).toFixed(1);
-          document.getElementById("dhw-readout").textContent = `${bleachingPct}% (${dhw} DHW)`;
+          document.getElementById("dhw-readout").textContent = `${bleachingPct}% (~${dhw} DHW)`;
           document.getElementById("kpi-bleach").textContent = `${bleachingPct}%`;
-          document.getElementById("kpi-dhw").textContent = `${dhw} DHW`;
+          document.getElementById("kpi-dhw").textContent = `~${dhw} DHW`;
 
-          // Coral whitening & Algae overgrowth transition
           const coralEl = document.getElementById("node-corals");
           const brainEl = document.getElementById("coral-brain");
           const stagEl = document.getElementById("coral-stag");
@@ -1131,12 +1106,10 @@ def render_reef_network_tank():
             coralEl.style.opacity = "1";
           }
 
-          // Algae thrives when corals bleach (phase shift at >= 45%)
           const algaeScale = 1 + Math.min(0.65, bleachingPct / 140);
           algaeTuft.setAttribute("transform", `scale(${algaeScale})`);
           algaeTuft.setAttribute("fill", bleachingPct >= 45 ? "#2ec4b6" : "#3fa69b");
 
-          // Count surviving guilds & update node states
           let aliveCount = 0;
           const totalCount = BENTHIC.length + SPECIES.length;
 
@@ -1160,7 +1133,6 @@ def render_reef_network_tank():
             el.style.filter = filter;
           });
 
-          // Update trophic links
           let intactLinks = 0;
           LINKS.forEach(lk => {
             const line = document.getElementById(`link-${lk.id}`);
@@ -1186,12 +1158,12 @@ def render_reef_network_tank():
             }
           });
 
-          const webGuilds = Math.round((aliveCount / totalCount) * 241);
+          const guildPct = Math.round((aliveCount / totalCount) * 100);
           const linkPct = Math.round((intactLinks / LINKS.length) * 100);
 
-          document.getElementById("kpi-guilds").textContent = `${aliveCount} / ${totalCount} (~${webGuilds} / 241)`;
+          document.getElementById("kpi-guilds").textContent = `${aliveCount} / ${totalCount} (${guildPct}%)`;
           document.getElementById("kpi-links").textContent = `${linkPct}%`;
-          document.getElementById("hud-status-sub").textContent = `${aliveCount} of ${totalCount} guilds active (${webGuilds} total)`;
+          document.getElementById("hud-status-sub").textContent = `${aliveCount} of ${totalCount} representative guilds active`;
 
           const statusTitle = document.getElementById("hud-status-title");
           const narrative = document.getElementById("narrative-text");
@@ -1199,23 +1171,23 @@ def render_reef_network_tank():
           if (bleachingPct === 0 && disabledNodes.size === 0) {
             statusTitle.textContent = "Living Reef: 100% Connected";
             statusTitle.style.color = "#3fa69b";
-            narrative.textContent = `0% Bleached (0.0 DHW): Healthy reef — calcifying corals and seagrasses anchor all 37 guilds (241 total).`;
+            narrative.textContent = `0% Bleached (0.0 DHW): Healthy reef — calcifying corals and seagrasses anchor all 37 guilds.`;
           } else if (bleachingPct < 30) {
             statusTitle.textContent = `Early Thermal Stress: ${linkPct}% Connected`;
             statusTitle.style.color = "#e5be78";
-            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Rising heat stresses symbiotic zooxanthellae; sensitive corals begin paling.`;
+            narrative.textContent = `${bleachingPct}% Bleached (~${dhw} DHW): Rising heat stresses symbiotic zooxanthellae; sensitive corals begin paling.`;
           } else if (bleachingPct < 60) {
             statusTitle.textContent = `Algal Phase Shift: ${linkPct}% Connected`;
             statusTitle.style.color = "#ffb8c6";
-            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Stony corals bleach white; turf algae overgrows dead skeleton while corallivores decline.`;
+            narrative.textContent = `${bleachingPct}% Bleached (~${dhw} DHW): Stony corals bleach white; turf algae overgrows dead skeleton while corallivores decline.`;
           } else if (bleachingPct < 85) {
             statusTitle.textContent = `Severe Trophic Cascade: ${linkPct}% Connected`;
             statusTitle.style.color = "#d95b75";
-            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Structural reef collapse severs benthic prey links, starving mid-trophic & apex predators.`;
+            narrative.textContent = `${bleachingPct}% Bleached (~${dhw} DHW): Structural reef collapse severs benthic prey links, starving mid-trophic & apex predators.`;
           } else {
             statusTitle.textContent = `Reef Ecosystem Collapse: ${linkPct}% Connected`;
             statusTitle.style.color = "#f87171";
-            narrative.textContent = `${bleachingPct}% Bleached (${dhw} DHW): Algae-dominated rubble remains; complex Caribbean reef food web has collapsed.`;
+            narrative.textContent = `${bleachingPct}% Bleached (~${dhw} DHW): Algae-dominated rubble remains; complex Caribbean reef food web has collapsed.`;
           }
 
           document.querySelectorAll(".preset-btn").forEach(btn => {
@@ -1491,8 +1463,7 @@ def render_reef_tank(
 # 7 VISUALIZATIONS ALIGNED WITH GROUP OUTLINE + INTERACTIVE ANIMATION PAGE
 # ------------------------------------------------------------------------------
 
-# VIS 1 (Malvi): Where are coral reefs located? (3D Globe + Latitudinal Reef Belt)
-# VIS 1 (Malvi): Where warm-water coral reefs grow (Aligned with Presentation Slide 1)
+# VIS 1 (Malvi): Where warm-water coral reefs grow (4 Key Reef Systems)
 def render_vis_01_malvi(df_global: pd.DataFrame | None):
     chapter_heading(
         "Visualization 1 — Where Warm-Water Coral Reefs Grow",
@@ -1502,7 +1473,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
         st.warning("Dataset global_bleaching_environmental.csv not found.")
         return
 
-    # 4 Callout regions matching Presentation Slide 1 (1 to 4)
     SLIDE_REGIONS = {
         "Overall Key Reef Systems": {
             "num": "All",
@@ -1544,22 +1514,17 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
     )
     active_meta = SLIDE_REGIONS[selected_focus]
 
-    # Map empirical survey points into the 4 Slide Callout Regions
     def classify_slide_region(row):
         lat, lon = row["Latitude_Degrees"], row["Longitude_Degrees"]
         country = str(row.get("Country_Name", ""))
         eco = str(row.get("Ecoregion_Name", ""))
 
-        # 1. Mesoamerican Reef (Mexico, Belize, Guatemala, Honduras Caribbean coast)
         if (15.0 <= lat <= 22.5 and -90.0 <= lon <= -82.0) or country in ["Belize", "Honduras", "Guatemala"]:
             return "1. Mesoamerican Reef"
-        # 2. Red Sea reefs
         if (12.0 <= lat <= 30.0 and 32.0 <= lon <= 44.0) or "Red Sea" in eco:
             return "2. Red Sea reefs"
-        # 4. Great Barrier Reef
         if (-25.0 <= lat <= -10.0 and 142.0 <= lon <= 154.0) or "Great Barrier" in eco:
             return "4. Great Barrier Reef"
-        # 3. Coral Triangle (Indonesia, Philippines, Malaysia, Papua New Guinea, Timor-Leste, Solomon Islands)
         if (-11.0 <= lat <= 15.0 and 115.0 <= lon <= 162.0) or country in [
             "Indonesia", "Philippines", "Malaysia", "Papua New Guinea", "Solomon Islands", "Timor-Leste"
         ]:
@@ -1567,9 +1532,9 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
         return "Other Tropical Reefs"
 
     valid_geo = df_global.dropna(subset=["Latitude_Degrees", "Longitude_Degrees", "Percent_Bleaching"]).copy()
+    valid_geo["Ecoregion_Name"] = valid_geo["Ecoregion_Name"].fillna("Unassigned Ecoregion").astype(str)
     valid_geo["Slide_Region"] = valid_geo.apply(classify_slide_region, axis=1)
 
-    # Aggregate background reef distribution by rounded grid/ecoregion for clean globe rendering
     bg_points = (
         valid_geo.groupby(["Ecoregion_Name", "Slide_Region"], as_index=False)
         .agg(
@@ -1581,7 +1546,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
         .query("surveys >= 5")
     )
 
-    # 4 Callout anchor coordinates matching the pins (1-4) on the slide
     callout_pins = pd.DataFrame([
         {"Region": "1. Mesoamerican Reef", "Pin": "1", "lat": 18.5, "lon": -87.0, "Note": SLIDE_REGIONS["1. Mesoamerican Reef"]["desc"]},
         {"Region": "2. Red Sea reefs", "Pin": "2", "lat": 22.0, "lon": 38.0, "Note": SLIDE_REGIONS["2. Red Sea reefs"]["desc"]},
@@ -1589,7 +1553,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
         {"Region": "4. Great Barrier Reef", "Pin": "4", "lat": -18.2, "lon": 147.7, "Note": SLIDE_REGIONS["4. Great Barrier Reef"]["desc"]},
     ])
 
-    # Info banner matching the slide's callout text
     st.markdown(
         f"""
         <div style="background:#10488c; border:1px solid #2a69b0; border-left:5px solid #ffb8c6;
@@ -1605,7 +1568,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
     with col1a:
         fig_globe = go.Figure()
 
-        # Tropical belt reference lines (Tropic of Cancer, Equator, Tropic of Capricorn)
         lons_line = list(range(-180, 181, 10))
         for lat_val, lbl, dash_style in [
             (23.44, "Tropic of Cancer (23.5°N)", "dash"),
@@ -1624,7 +1586,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
                 )
             )
 
-        # Mapped warm-water reef extent (from empirical dataset)
         fig_globe.add_trace(
             go.Scattergeo(
                 lat=bg_points["lat"],
@@ -1655,9 +1616,8 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
             )
         )
 
-        # Numbered Slide Callout Pins (1, 2, 3, 4)
         pin_sizes = [
-            24 if (selected_focus == "All 4 Key Reef Systems (Tropical Overview)" or r["Region"] == selected_focus) else 16
+            24 if (selected_focus == "Overall Key Reef Systems" or r["Region"] == selected_focus) else 16
             for _, r in callout_pins.iterrows()
         ]
         fig_globe.add_trace(
@@ -1701,11 +1661,11 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
             **make_layout(
                 height=510,
                 margin=dict(l=15, r=15, t=52, b=18),
-                title=dict(text="Mapped Warm-Water Reef Extent & 4 Slide Callouts", y=0.96, font=dict(size=14)),
+                title=dict(text="Mapped Warm-Water Reef Extent & 4 Key Systems", y=0.96, font=dict(size=14)),
                 showlegend=False,
             )
         )
-        st.plotly_chart(fig_globe, use_container_width=True)
+        st.plotly_chart(fig_globe, use_container_width=True, config={"displayModeBar": False})
 
     with col1b:
         slide_order = [
@@ -1729,7 +1689,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
             PALETTE["sand_gold"] if r == selected_focus else PALETTE["coral_pink"]
             for r in reg_summary["Slide_Region"]
         ]
-        # Perlebar ruang sumbu X hingga 1.65x nilai maksimum agar teks tidak menabrak batas kanan
         max_x = float(reg_summary["surveys"].max()) * 1.65 if len(reg_summary) else 100.0
 
         fig_bar = go.Figure(
@@ -1738,7 +1697,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
                 y=reg_summary["Slide_Region"],
                 orientation="h",
                 marker=dict(color=bar_colors, line=dict(color=PALETTE["coral_rose"], width=1.2)),
-                # Format label lebih ringkas & pastikan semua berada di luar batang (outside)
                 text=reg_summary.apply(lambda r: f" {r['surveys']:,} ({r['mean_bleach']:.1f}%)", axis=1),
                 textposition="outside",
                 textfont=dict(size=12, color="#fdf6f0"),
@@ -1751,7 +1709,6 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
         fig_bar.update_layout(
             **make_layout(
                 height=510,
-                # Tambah margin atas (t=68) agar judul tidak bertabrakan dengan toolbar ikon Plotly
                 margin=dict(l=12, r=30, t=68, b=48),
                 title=dict(
                     text="Surveys & Bleaching % by Region",
@@ -1766,21 +1723,24 @@ def render_vis_01_malvi(df_global: pd.DataFrame | None):
         )
         st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
 
+    tropical_share = valid_geo["Latitude_Degrees"].between(-23.44, 23.44).mean() * 100.0
+    total_key_surveys = int(reg_summary["surveys"].sum())
+
     takeaway_dropdown(
-        "Warm-water coral reefs thrive in clear, shallow tropical waters between the **Tropic of Cancer (23.5°N)** and **Tropic of Capricorn (23.5°S)**, anchored by four iconic systems: **(1) Mesoamerican Reef**, **(2) Red Sea reefs** (notable for northern heat tolerance), **(3) Coral Triangle** (~75% of reef-building coral species), and **(4) Great Barrier Reef** (2,300 km off northeast Australia). Excess heat disrupts the symbiotic algae that nourish these corals, triggering bleaching across all four regions."
+        f"In the empirical dataset, **{tropical_share:.1f}%** of monitored warm-water coral reef surveys sit inside the tropical belt between the **Tropic of Cancer (23.5°N)** and **Tropic of Capricorn (23.5°S)**. Across the four flagship systems (**{total_key_surveys:,}** combined surveys)—**(1) Mesoamerican Reef**, **(2) Red Sea reefs**, **(3) Coral Triangle**, and **(4) Great Barrier Reef**—excess ocean heat disrupts the symbiotic algae that nourish corals, driving measurable bleaching across every province."
     )
 
-# VIS 2 (Ahmad): Global Warming by Years & Water Temperature (1980–2020)
+
+# VIS 2 (Ahmad): Global Warming by Years & Water Temperature (1994–2020)
 def render_vis_02_ahmad(df_global: pd.DataFrame | None):
     chapter_heading(
         "Visualization 2 — Ocean Warming & Thermal Stress",
-        "Global Warming by Years & Sea Surface Temperature Anomalies",
+        "Global Warming by Years & Sea Surface Temperature Anomalies (1994–2020)",
     )
     if df_global is None:
         st.warning("Dataset global_bleaching_environmental.csv not found.")
         return
 
-    # Mulai dari 1994 agar setiap tahun memiliki cakupan survei yang konsisten (menghindari garis loncat dari outlier 1983/1987)
     warm_df = (
         df_global.dropna(subset=["Date_Year", "SSTA"])
         .query("1994 <= Date_Year <= 2020")
@@ -1812,7 +1772,6 @@ def render_vis_02_ahmad(df_global: pd.DataFrame | None):
                 hovertemplate="<b>Year %{x:.0f}</b><br>Mean SSTA: %{y:+.2f} °C<extra></extra>",
             )
         )
-        # Dummy trace agar ikon di legenda berwarna merah coral (Warming)
         fig_warm.add_trace(
             go.Bar(
                 x=[None],
@@ -1842,7 +1801,7 @@ def render_vis_02_ahmad(df_global: pd.DataFrame | None):
                 line=dict(color=PALETTE["sand_gold"], width=2.5),
                 marker=dict(size=6, color=PALETTE["sand_gold"]),
                 connectgaps=False,
-                hovertemplate="<b>Year %{x:.0f}</b><br>Mean DHW: %{y:.2f} °C-wks<extra></extra>",
+                hovertemplate="<b>Year %{x:.0f}</b><br>Mean DHW: %{y:+.2f} °C-wks<extra></extra>",
             )
         )
         fig_warm.update_layout(
@@ -1904,6 +1863,7 @@ def render_vis_02_ahmad(df_global: pd.DataFrame | None):
                 hovertemplate="<b>%{x}</b><br>Mean Bleaching: %{y:.1f}%<extra></extra>",
             )
         )
+        y_tier_max = max(34.0, float(agg_tier["mean_bleach"].max()) * 1.24)
         fig_tier.update_layout(
             **make_layout(
                 height=460,
@@ -1916,21 +1876,27 @@ def render_vis_02_ahmad(df_global: pd.DataFrame | None):
                     font=dict(size=13.5),
                 ),
                 xaxis=dict(title="NOAA DHW Thermal Stress Tier", **AXIS_STYLE),
-                yaxis=dict(title="Mean Bleaching (%)", range=[0, 34], **AXIS_STYLE),
+                yaxis=dict(title="Mean Bleaching (%)", range=[0, y_tier_max], **AXIS_STYLE),
                 showlegend=False,
             )
         )
         st.plotly_chart(fig_tier, use_container_width=True, config={"displayModeBar": False})
 
+    tier_lookup = agg_tier.set_index("DHW_Tier")["mean_bleach"].to_dict()
+    no_stress_b = float(tier_lookup.get("No Stress (0)", 0.0))
+    mort_b = float(tier_lookup.get("Mortality (≥8)", 0.0))
+    mult_str = f"{(mort_b / no_stress_b):.1f}×" if no_stress_b > 0 else "sharply"
+
     takeaway_dropdown(
-        "Positive ocean temperature anomalies (**SSTA > 0 °C**) have become the norm since the late 1990s. Once accumulated heat crosses **4 °C-weeks (Warning)** and **8 °C-weeks (Mortality)**, mean bleaching surges nearly five-fold from **5.2% to 25.9%**."
+        f"Positive ocean temperature anomalies (**SSTA > 0 °C**) have become the norm since the late 1990s. Across all valid BCO-DMO records, once accumulated heat crosses **4 °C-weeks (Warning)** and **8 °C-weeks (Mortality)**, mean bleaching surges **{mult_str}** from **{no_stress_b:.1f}%** (No Stress) to **{mort_b:.1f}%** (Mortality)."
     )
 
-# VIS 3 (Ravi): Bleaching of Coral Reefs — Timeline (1980–2020)
+
+# VIS 3 (Ravi): Bleaching of Coral Reefs — Timeline (1994–2020)
 def render_vis_03_ravi(df_global: pd.DataFrame | None):
     chapter_heading(
         "Visualization 3 — Historical Bleaching Timeline",
-        "Historical Timeline: Coral Bleaching & El Niño (1994–2020)",
+        "Historical Timeline: Coral Bleaching & Thermal Anomalies (1994–2020)",
     )
     if df_global is None:
         st.warning("Dataset global_bleaching_environmental.csv not found.")
@@ -1949,14 +1915,19 @@ def render_vis_03_ravi(df_global: pd.DataFrame | None):
         .reindex(range(1994, 2021))
         .reset_index()
     )
+    # Enforce >= 15 surveys threshold for annual reliability
+    sparse_mask = yearly["records"].fillna(0) < 15
+    yearly.loc[sparse_mask, ["mean_bleach", "severe_share", "mean_ssta"]] = np.nan
+
     yearly["ENSO_State"] = yearly["mean_ssta"].apply(
-        lambda v: "El Niño Warming"
+        lambda v: "Warm Anomaly (SSTA ≥ +0.45°C)"
         if pd.notna(v) and v >= 0.45
-        else ("La Niña Cooling" if pd.notna(v) and v <= -0.35 else "Neutral")
+        else ("Cool Anomaly (SSTA ≤ -0.35°C)" if pd.notna(v) and v <= -0.35 else "Neutral Regime")
     )
     enso_bg = {
-        "El Niño Warming": PALETTE["coral_rose"],
-        "Neutral": PALETTE["slate"],
+        "Warm Anomaly (SSTA ≥ +0.45°C)": PALETTE["coral_rose"],
+        "Neutral Regime": PALETTE["slate"],
+        "Cool Anomaly (SSTA ≤ -0.35°C)": PALETTE["lagoon_blue"],
     }
 
     fig1 = go.Figure()
@@ -2010,7 +1981,10 @@ def render_vis_03_ravi(df_global: pd.DataFrame | None):
             hovertemplate="<b>Year %{x:.0f}</b><br>Mean SSTA: %{y:+.2f} °C<extra></extra>",
         )
     )
-    for label, color in enso_bg.items():
+    for label, color in [
+        ("Warm Anomaly (SSTA ≥ +0.45°C)", PALETTE["coral_rose"]),
+        ("Neutral Regime", PALETTE["slate"]),
+    ]:
         fig1.add_trace(
             go.Scatter(
                 x=[None],
@@ -2073,8 +2047,17 @@ def render_vis_03_ravi(df_global: pd.DataFrame | None):
         )
     )
     st.plotly_chart(fig1, use_container_width=True, config={"displayModeBar": False})
+
+    # Compute Pearson correlation & peak year values directly from `yearly`
+    corr_df = yearly[["mean_ssta", "mean_bleach"]].dropna()
+    r_val = float(corr_df["mean_ssta"].corr(corr_df["mean_bleach"])) if len(corr_df) >= 3 else 0.0
+    yr_bleach = yearly.set_index("Date_Year")["mean_bleach"].to_dict()
+    b_1998 = yr_bleach.get(1998, np.nan)
+    b_2005 = yr_bleach.get(2005, np.nan)
+    b_2016 = yr_bleach.get(2016, np.nan)
+
     takeaway_dropdown(
-        "Global coral bleaching erupts in synchronized pulses triggered by **El Niño warming events** (*r* = 0.69 between annual temperature anomalies and bleaching). Major global mass bleaching peaks align directly with **1998 (43.1%)**, **2005 (25.3%)**, and **2016 (15.2%)**, with shorter recovery intervals between events."
+        f"Global coral bleaching erupts in synchronized pulses aligned with **El Niño warming anomalies** (*r* = {r_val:.2f} between annual mean SSTA and bleaching across 1994–2020). Major mass-bleaching spikes in the empirical record appear in **1998 ({b_1998:.1f}%)**, **2005 ({b_2005:.1f}%)**, and **2016 ({b_2016:.1f}%)**, with progressively shorter recovery windows between global heatwaves."
     )
 
 
@@ -2084,7 +2067,9 @@ def render_vis_04_malvi_habitat(df_climate: pd.DataFrame | None):
         "Visualization 4 — Reef Habitat & Trophic Density",
         "Why Coral Reefs Matter: Habitat Food Web & Species Density",
     )
+    overall_mean_spp = 0.0
     if df_climate is not None:
+        overall_mean_spp = float(df_climate["Species Observed"].dropna().mean())
         reg_density = (
             df_climate.dropna(subset=["Location", "Species Observed"])
             .groupby("Location", as_index=False)
@@ -2095,6 +2080,7 @@ def render_vis_04_malvi_habitat(df_climate: pd.DataFrame | None):
             )
             .sort_values("mean_species", ascending=True)
         )
+        max_x_4 = float(reg_density["mean_species"].max()) * 1.25 if len(reg_density) else 155.0
         fig_den = go.Figure(
             go.Bar(
                 y=reg_density["Location"],
@@ -2112,16 +2098,16 @@ def render_vis_04_malvi_habitat(df_climate: pd.DataFrame | None):
             **make_layout(
                 height=310,
                 margin=dict(l=15, r=55, t=54, b=44),
-                title=dict(text="Empirical Species Density Across Major Coral Reef Provinces", y=0.95, font=dict(size=14)),
-                xaxis=dict(title="Mean Marine Species Observed per Survey", range=[0, 155], **AXIS_STYLE),
+                title=dict(text="Species Density Across Major Coral Reef Provinces (Benchmark Dataset)", y=0.95, font=dict(size=14)),
+                xaxis=dict(title="Mean Marine Species Observed per Survey", range=[0, max_x_4], **AXIS_STYLE),
                 yaxis=dict(title="", automargin=True, **AXIS_STYLE),
             )
         )
-        st.plotly_chart(fig_den, use_container_width=True)
+        st.plotly_chart(fig_den, use_container_width=True, config={"displayModeBar": False})
 
     render_reef_network_tank()
     takeaway_dropdown(
-        "Coral reefs act as dense biological nurseries supporting **~120+ co-occurring species per survey** across 4 trophic tiers. Interactive testing shows that **25–45% bleaching** collapses branching habitats first—eliminating obligate coral dwellers before cascading up to grazers and apex predators."
+        f"Coral reefs act as dense biological nurseries supporting an average of **{overall_mean_spp:.1f} co-occurring species per survey** in the ocean climate benchmark dataset. In the conceptual trophic cascade simulation above, bleaching above **30%** degrades stony coral structure first—eliminating obligate coral dwellers before cascading upward to herbivores and apex predators."
     )
 
 
@@ -2201,7 +2187,7 @@ def render_vis_05_claire(df_climate: pd.DataFrame | None):
                 showlegend=False,
             )
         )
-        st.plotly_chart(fig5_box, use_container_width=True)
+        st.plotly_chart(fig5_box, use_container_width=True, config={"displayModeBar": False})
 
     with col5b:
         reg_comp = (
@@ -2264,10 +2250,17 @@ def render_vis_05_claire(df_climate: pd.DataFrame | None):
                 ),
             )
         )
-        st.plotly_chart(fig5_reg, use_container_width=True)
+        st.plotly_chart(fig5_reg, use_container_width=True, config={"displayModeBar": False})
+
+    unbleached_mean = float(clim_valid.loc[clim_valid["Severity_Clean"] == "None", "Species Observed"].mean())
+    bleached_mean = float(
+        clim_valid.loc[
+            clim_valid["Severity_Clean"].isin(["Medium", "Moderate", "High", "Severe"]), "Species Observed"
+        ].mean()
+    )
 
     takeaway_dropdown(
-        "Unbleached reefs maintain the highest biodiversity (**123.7 species** on average), whereas **Medium–High bleaching** consistently reduces species richness across major provinces such as the **Great Barrier Reef**, **Red Sea**, and **Coral Triangle**."
+        f"Across all regions in the ocean climate dataset, unbleached reefs (`None`) maintain the highest biodiversity (**{unbleached_mean:.1f} species** on average), whereas **Medium–High bleaching** drops mean richness to **{bleached_mean:.1f} species** across major provinces such as the **Great Barrier Reef**, **Red Sea**, and **Coral Triangle**."
     )
 
 
@@ -2316,39 +2309,40 @@ def render_vis_06_sietske(df_global: pd.DataFrame | None):
                 yaxis=dict(title="Monitored Reefs (Count)", range=[0, float(shore_agg["surveys"].max()) * 1.24], **AXIS_STYLE),
             )
         )
-        st.plotly_chart(fig6_sh, use_container_width=True)
+        st.plotly_chart(fig6_sh, use_container_width=True, config={"displayModeBar": False})
 
     with col6b:
-        exp_agg = (
-            df_global[df_global["Exposure"].isin(["Exposed", "Sometimes", "Sheltered"])]
-            .dropna(subset=["Percent_Bleaching"])
-            .groupby("Exposure")
-            .agg(mean_bleach=("Percent_Bleaching", "mean"), surveys=("Percent_Bleaching", "size"))
-            .reindex(["Exposed", "Sometimes", "Sheltered"])
-            .reset_index()
-        )
-        fig6_exp = go.Figure(
-            go.Bar(
-                x=exp_agg["Exposure"],
-                y=exp_agg["mean_bleach"],
-                marker_color=[PALETTE["coral_rose"], PALETTE["sand_gold"], PALETTE["turtle_teal"]],
-                text=exp_agg["mean_bleach"].round(1).astype(str) + "%",
-                textposition="outside",
-                cliponaxis=False,
-                customdata=exp_agg["surveys"],
-                hovertemplate="<b>%{x} Wave Zone</b><br>Mean Bleaching: %{y:.1f}%<br>Surveys: %{customdata:,}<extra></extra>",
+        if "Exposure" in df_global.columns:
+            exp_agg = (
+                df_global[df_global["Exposure"].isin(["Exposed", "Sometimes", "Sheltered"])]
+                .dropna(subset=["Percent_Bleaching"])
+                .groupby("Exposure")
+                .agg(mean_bleach=("Percent_Bleaching", "mean"), surveys=("Percent_Bleaching", "size"))
+                .reindex(["Exposed", "Sometimes", "Sheltered"])
+                .reset_index()
             )
-        )
-        fig6_exp.update_layout(
-            **make_layout(
-                height=410,
-                margin=dict(l=48, r=18, t=62, b=52),
-                title=dict(text="Wave Energy Absorption & Bleaching", y=0.95, font=dict(size=13.5)),
-                xaxis=dict(title="Wave Exposure Regime", **AXIS_STYLE),
-                yaxis=dict(title="Mean Bleaching (%)", range=[0, float(exp_agg["mean_bleach"].max()) * 1.26], **AXIS_STYLE),
+            fig6_exp = go.Figure(
+                go.Bar(
+                    x=exp_agg["Exposure"],
+                    y=exp_agg["mean_bleach"],
+                    marker_color=[PALETTE["coral_rose"], PALETTE["sand_gold"], PALETTE["turtle_teal"]],
+                    text=exp_agg["mean_bleach"].round(1).astype(str) + "%",
+                    textposition="outside",
+                    cliponaxis=False,
+                    customdata=exp_agg["surveys"],
+                    hovertemplate="<b>%{x} Wave Zone</b><br>Mean Bleaching: %{y:.1f}%<br>Surveys: %{customdata:,}<extra></extra>",
+                )
             )
-        )
-        st.plotly_chart(fig6_exp, use_container_width=True)
+            fig6_exp.update_layout(
+                **make_layout(
+                    height=410,
+                    margin=dict(l=48, r=18, t=62, b=52),
+                    title=dict(text="Wave Energy Absorption & Bleaching", y=0.95, font=dict(size=13.5)),
+                    xaxis=dict(title="Wave Exposure Regime", **AXIS_STYLE),
+                    yaxis=dict(title="Mean Bleaching (%)", range=[0, float(exp_agg["mean_bleach"].max()) * 1.26], **AXIS_STYLE),
+                )
+            )
+            st.plotly_chart(fig6_exp, use_container_width=True, config={"displayModeBar": False})
 
     with col6c:
         dep_df = df_global.dropna(subset=["Depth_m", "Percent_Bleaching"]).query("0 < Depth_m <= 35").copy()
@@ -2382,99 +2376,433 @@ def render_vis_06_sietske(df_global: pd.DataFrame | None):
                 yaxis=dict(title="Mean Bleaching (%)", range=[0, float(dep_agg["mean_bleach"].max()) * 1.24], **AXIS_STYLE),
             )
         )
-        st.plotly_chart(fig6_dep, use_container_width=True)
+        st.plotly_chart(fig6_dep, use_container_width=True, config={"displayModeBar": False})
+
+    nearshore_pct = (shore_df["Distance_to_Shore"] <= 1000).mean() * 100.0
+    shallow_pct = (dep_df["Depth_m"] <= 10).mean() * 100.0
 
     takeaway_dropdown(
-        "The vast majority of monitored coral reefs sit within **< 1 km of human shorelines** and in **shallow (< 10 m) wave-exposed zones**—forming a natural breakwater that protects coastal communities from storm surges while sustaining nearshore fisheries and tourism."
+        f"**{nearshore_pct:.1f}%** of distance-logged coral reefs sit within **≤ 1 km of human shorelines** and **{shallow_pct:.1f}%** of depth-logged reefs lie in **shallow (≤ 10 m) waters**—forming a natural coastal breakwater that buffers shorelines from wave energy while sustaining nearshore fisheries and tourism."
     )
 
 
-# VIS 7 (Anas): Warming Scenarios & Bleaching Level Network (Bleaching Level <-> SST <-> Seawater pH)
-def render_vis_07_anas(df_climate: pd.DataFrame | None):
+# VIS 7 (Anas): Reef Resilience Quadrant + Clean Editorial World Map
+def render_vis_07_anas(df_global: pd.DataFrame | None):
     chapter_heading(
-        "Visualization 7 — Warming Scenarios & Bleaching Correlation",
-        "Restoration Outlook: Bleaching Level vs. SST & Seawater pH",
+        "Visualization 7 — Restoration Outlook",
+        "Restoration Outlook: Reef Resilience Quadrant & Global Priority Map",
     )
-    if df_climate is None:
-        st.warning("Dataset realistic_ocean_climate_dataset.csv not found.")
+    if df_global is None:
+        st.warning("Dataset global_bleaching_environmental.csv not found.")
         return
 
-    # Parallel Coordinates Network: Bleaching Level <-> SST (°C) <-> Seawater pH
-    fig7_par = go.Figure(
-        data=go.Parcoords(
-            line=dict(
-                color=df_climate["Bleaching_Level_Num"],
-                colorscale=[
-                    [0.0, PALETTE["turtle_teal"]],
-                    [0.33, PALETTE["lagoon_blue"]],
-                    [0.66, PALETTE["sand_gold"]],
-                    [1.0, PALETTE["coral_rose"]],
-                ],
-                showscale=True,
-                cmin=0,
-                cmax=3,
-                colorbar=dict(
-                    title="Bleaching",
-                    tickvals=[0, 1, 2, 3],
-                    ticktext=["None", "Low", "Medium", "High"],
-                    thickness=14,
-                    len=0.78,
-                ),
-            ),
-            dimensions=[
-                dict(
-                    range=[0, 3],
-                    tickvals=[0, 1, 2, 3],
-                    ticktext=["None", "Low", "Medium", "High"],
-                    label="Bleaching Level",
-                    values=df_climate["Bleaching_Level_Num"],
-                ),
-                dict(range=[23.5, 33.5], label="SST (°C)", values=df_climate["SST (°C)"]),
-                dict(range=[7.86, 8.20], label="Seawater pH", values=df_climate["pH Level"]),
-            ],
-            labelfont=dict(color=PALETTE["cream"], size=13.5, family="Plus Jakarta Sans, sans-serif"),
-            tickfont=dict(color=PALETTE["muted_ink"], size=11.5, family="Plus Jakarta Sans, sans-serif"),
-            rangefont=dict(color=PALETTE["coral_pink"], size=11.5, family="Plus Jakarta Sans, sans-serif"),
-        )
+    region_col = next(
+        (c for c in ["Realm_Name", "Ocean_Name", "Ecoregion_Name"] if c in df_global.columns),
+        None,
     )
-    fig7_par.update_layout(
-        **make_layout(
-            height=415,
-            margin=dict(l=90, r=95, t=72, b=34),
-            title=dict(text="Multi-Stressor Network: Bleaching Level × Sea Surface Temperature × Seawater pH", y=0.96, font=dict(size=14)),
-        )
-    )
-    st.plotly_chart(fig7_par, use_container_width=True)
+    if region_col is None:
+        st.warning("Regional column (Realm_Name / Ocean_Name) not found in dataset.")
+        return
 
-    sev_summary = (
-        df_climate.groupby("Severity_Clean")[["SST (°C)", "pH Level"]]
-        .mean()
-        .reindex(["None", "Low", "Medium", "High"])
+    clean_df = df_global.dropna(
+        subset=[region_col, "SSTA_DHW", "Percent_Bleaching", "Latitude_Degrees", "Longitude_Degrees"]
+    ).copy()
+    clean_df[region_col] = clean_df[region_col].astype(str).str.strip()
+    clean_df = clean_df[
+        ~clean_df[region_col].str.lower().isin(["nan", "none", "unknown", ""])
+    ]
+
+    agg = (
+        clean_df.groupby(region_col)
+        .agg(
+            mean_dhw=("SSTA_DHW", "mean"),
+            mean_bleach=("Percent_Bleaching", "mean"),
+            severe_share=("Percent_Bleaching", lambda s: (s >= 30).mean() * 100.0),
+            records=("Percent_Bleaching", "size"),
+        )
+        .reset_index()
     )
+    agg = agg[agg["records"] >= 30].sort_values("records", ascending=False).reset_index(drop=True)
+
+    if agg.empty:
+        st.warning("Not enough regional survey records to plot resilience quadrants.")
+        return
+
+    x_mid = float(agg["mean_dhw"].median())
+    y_mid = float(agg["mean_bleach"].median())
+
+    def classify_quadrant(row):
+        high_heat = row["mean_dhw"] >= x_mid
+        high_bleach = row["mean_bleach"] >= y_mid
+        if high_heat and not high_bleach:
+            return "Thermal Refugia"
+        if high_heat and high_bleach:
+            return "Critical Priority"
+        if not high_heat and high_bleach:
+            return "Locally Vulnerable"
+        return "Stable Baseline"
+
+    agg["Quadrant"] = agg.apply(classify_quadrant, axis=1)
+
+    quad_meta = {
+        "Thermal Refugia": {
+            "color": PALETTE["turtle_teal"],
+            "tint": "rgba(63, 166, 155, 0.13)",
+            "desc": "High Heat, Low Bleaching → Prime Seed Banks",
+        },
+        "Critical Priority": {
+            "color": PALETTE["coral_rose"],
+            "tint": "rgba(217, 91, 117, 0.13)",
+            "desc": "High Heat, High Bleaching → Cut Emissions Urgently",
+        },
+        "Locally Vulnerable": {
+            "color": PALETTE["sand_gold"],
+            "tint": "rgba(229, 190, 120, 0.11)",
+            "desc": "Lower Heat, High Bleaching → Curb Local Pollution",
+        },
+        "Stable Baseline": {
+            "color": PALETTE["lagoon_blue"],
+            "tint": "rgba(116, 194, 225, 0.11)",
+            "desc": "Lower Heat, Lower Bleaching → Protect & Conserve",
+        },
+    }
+
+    focus_choice = st.radio(
+        "Highlight restoration zone across both charts:",
+        ["All Zones", "Thermal Refugia", "Critical Priority", "Locally Vulnerable", "Stable Baseline"],
+        horizontal=True,
+        key="v7_spotlight",
+    )
+
+    legend_items_html = "".join(
+        f"""
+        <div style="display:inline-flex; align-items:center; gap:7px; margin-right:18px;
+                    opacity:{'1.0' if focus_choice in ('All Zones', q) else '0.35'};">
+            <span style="width:10px; height:10px; border-radius:50%; background:{meta['color']}; display:inline-block;"></span>
+            <span style="font-size:0.80rem; font-weight:700; color:#fdf6f0;">{q}:</span>
+            <span style="font-size:0.78rem; color:#b8d4f0;">{meta['desc']}</span>
+        </div>
+        """
+        for q, meta in quad_meta.items()
+    )
+    st.markdown(
+        f"""
+        <div style="background:#10488c; border:1px solid #2a69b0; border-radius:10px;
+                    padding:9px 14px; margin-bottom:10px; display:flex; flex-wrap:wrap; gap:6px 0;">
+            {legend_items_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    geo_hints = {
+        "Central Indo-Pacific": "Coral Triangle & GBR",
+        "Western Indo-Pacific": "Red Sea & Maldives",
+        "Tropical Atlantic": "Caribbean & Bahamas",
+        "Eastern Indo-Pacific": "Hawaii & Polynesia",
+        "Tropical Eastern Pacific": "Galápagos & Panama",
+        "Temperate Northern Pacific": "Japan & E. China Sea",
+        "Temperate Australasia": "S. Australia & NZ",
+    }
+
+    col7_left, col7_right = st.columns([1.08, 1.15])
+
+    # --- PANEL KIRI: 4-QUADRANT BUBBLE CHART ---
+    with col7_left:
+        max_records = float(agg["records"].max())
+        sizeref = 2.0 * max_records / (36.0 ** 2)
+
+        x_lo, x_hi = 1.0, 28.0
+        y_lo, y_hi = 2.5, 58.0
+
+        fig7 = go.Figure()
+
+        quad_boxes = [
+            ("Thermal Refugia", x_mid, x_hi, y_lo, y_mid),
+            ("Critical Priority", x_mid, x_hi, y_mid, y_hi),
+            ("Locally Vulnerable", x_lo, x_mid, y_mid, y_hi),
+            ("Stable Baseline", x_lo, x_mid, y_lo, y_mid),
+        ]
+        for q_name, bx0, bx1, by0, by1 in quad_boxes:
+            is_dim = focus_choice not in ("All Zones", q_name)
+            fig7.add_shape(
+                type="rect",
+                xref="x",
+                yref="y",
+                x0=bx0,
+                x1=bx1,
+                y0=by0,
+                y1=by1,
+                fillcolor=quad_meta[q_name]["tint"],
+                opacity=0.25 if is_dim else 1.0,
+                line_width=0,
+                layer="below",
+            )
+
+        fig7.add_vline(
+            x=x_mid,
+            line_width=1.3,
+            line_dash="dash",
+            line_color="rgba(253, 246, 240, 0.35)",
+        )
+        fig7.add_hline(
+            y=y_mid,
+            line_width=1.3,
+            line_dash="dash",
+            line_color="rgba(253, 246, 240, 0.35)",
+        )
+
+        for q_name, meta in quad_meta.items():
+            sub = agg[agg["Quadrant"] == q_name]
+            if sub.empty:
+                continue
+            is_dim = focus_choice not in ("All Zones", q_name)
+            fig7.add_trace(
+                go.Scatter(
+                    x=sub["mean_dhw"],
+                    y=sub["mean_bleach"],
+                    mode="markers",
+                    name=q_name,
+                    text=sub[region_col],
+                    marker=dict(
+                        size=sub["records"],
+                        sizemode="area",
+                        sizeref=sizeref,
+                        sizemin=13,
+                        color=meta["color"],
+                        opacity=0.22 if is_dim else 0.92,
+                        line=dict(color="#092c59", width=1.4),
+                    ),
+                    customdata=np.stack([sub["records"], sub["severe_share"]], axis=-1),
+                    hovertemplate=(
+                        "<b>%{text}</b><br>"
+                        "Heat Stress (DHW): %{x:.2f} °C-weeks<br>"
+                        "Mean Bleaching: %{y:.1f}%<br>"
+                        "Severe Reefs (≥30%): %{customdata[1]:.1f}%<br>"
+                        "Surveys: %{customdata[0]:,}<extra></extra>"
+                    ),
+                )
+            )
+
+        custom_label_offsets = {
+            "Eastern Indo-Pacific": (18, -32),
+            "Tropical Atlantic": (0, -36),
+            "Central Indo-Pacific": (-48, 28),
+            "Temperate Australasia": (54, -28),
+            "Western Indo-Pacific": (42, 30),
+            "Temperate Northern Pacific": (10, -32),
+            "Tropical Eastern Pacific": (-36, 34),
+        }
+
+        for idx, row in agg.iterrows():
+            r_name = str(row[region_col])
+            q_name = row["Quadrant"]
+            is_dim = focus_choice not in ("All Zones", q_name)
+            hint = geo_hints.get(r_name, "")
+            label_html = (
+                f"<b>{r_name}</b><br><span style='font-size:9.5px; color:#b8d4f0;'>{hint}</span>"
+                if hint
+                else f"<b>{r_name}</b>"
+            )
+            ax_off, ay_off = custom_label_offsets.get(
+                r_name, (0, -28 if idx % 2 == 0 else 28)
+            )
+            fig7.add_annotation(
+                x=row["mean_dhw"],
+                y=row["mean_bleach"],
+                text=label_html,
+                showarrow=True,
+                arrowhead=0,
+                arrowwidth=1.0,
+                arrowcolor="rgba(253, 246, 240, 0.45)",
+                ax=ax_off,
+                ay=ay_off,
+                opacity=0.28 if is_dim else 1.0,
+                font=dict(size=10.5, color=PALETTE["cream"]),
+            )
+
+        fig7.update_layout(
+            **make_layout(
+                height=460,
+                margin=dict(l=64, r=20, t=52, b=54),
+                title=dict(
+                    text="Thermal Stress vs. Bleaching Quadrant",
+                    x=0.0,
+                    xanchor="left",
+                    y=0.96,
+                    font=dict(size=13.5),
+                ),
+                xaxis=dict(
+                    title="Mean Heat Stress — DHW (°C-weeks, log scale)",
+                    type="log",
+                    range=[np.log10(x_lo), np.log10(x_hi)],
+                    tickmode="array",
+                    tickvals=[1.5, 2, 3, 4, 6, 10, 15, 20],
+                    ticktext=["1.5", "2", "3", "4", "6", "10", "15", "20"],
+                    **AXIS_STYLE,
+                ),
+                yaxis=dict(
+                    title="Mean Bleaching (%, log scale)",
+                    type="log",
+                    range=[np.log10(y_lo), np.log10(y_hi)],
+                    tickmode="array",
+                    tickvals=[3, 5, 8, 12, 20, 30, 45],
+                    ticktext=["3%", "5%", "8%", "12%", "20%", "30%", "45%"],
+                    **AXIS_STYLE,
+                ),
+                showlegend=False,
+            )
+        )
+        st.plotly_chart(fig7, use_container_width=True, config={"displayModeBar": False})
+
+    # --- PANEL KANAN: PETA DUNIA MINIMALIS & PROPORSIONAL ---
+    with col7_right:
+        realm_to_quad = dict(zip(agg[region_col], agg["Quadrant"]))
+        map_df = clean_df[clean_df[region_col].isin(realm_to_quad.keys())].copy()
+        map_df["Quadrant"] = map_df[region_col].map(realm_to_quad)
+
+        group_cols = [region_col, "Quadrant"]
+        if "Ecoregion_Name" in map_df.columns:
+            group_cols.append("Ecoregion_Name")
+
+        geo_pts = (
+            map_df.groupby(group_cols, as_index=False)
+            .agg(
+                lat=("Latitude_Degrees", "mean"),
+                lon=("Longitude_Degrees", "mean"),
+                mean_bleach=("Percent_Bleaching", "mean"),
+                mean_dhw=("SSTA_DHW", "mean"),
+                surveys=("Percent_Bleaching", "size"),
+            )
+        )
+
+        fig_map = go.Figure()
+
+        lons_ref = list(range(-180, 181, 15))
+        for lat_ref in [23.44, -23.44]:
+            fig_map.add_trace(
+                go.Scattergeo(
+                    lat=[lat_ref] * len(lons_ref),
+                    lon=lons_ref,
+                    mode="lines",
+                    line=dict(color="rgba(184, 212, 240, 0.22)", width=1.0, dash="dot"),
+                    hoverinfo="skip",
+                    showlegend=False,
+                )
+            )
+
+        for q_name, meta in quad_meta.items():
+            sub_m = geo_pts[geo_pts["Quadrant"] == q_name]
+            if sub_m.empty:
+                continue
+            is_dim = focus_choice not in ("All Zones", q_name)
+            hover_name = sub_m["Ecoregion_Name"] if "Ecoregion_Name" in sub_m.columns else sub_m[region_col]
+            fig_map.add_trace(
+                go.Scattergeo(
+                    lat=sub_m["lat"],
+                    lon=sub_m["lon"],
+                    mode="markers",
+                    name=q_name,
+                    text=hover_name,
+                    marker=dict(
+                        size=np.clip(np.sqrt(sub_m["surveys"]) * 0.45, 5, 11.5),
+                        color=meta["color"],
+                        opacity=0.14 if is_dim else 0.90,
+                        line=dict(color="#092c59", width=0.7),
+                    ),
+                    customdata=np.stack(
+                        [sub_m[region_col], sub_m["mean_dhw"], sub_m["mean_bleach"]], axis=-1
+                    ),
+                    hovertemplate=(
+                        "<b>%{text}</b><br>"
+                        "Region: %{customdata[0]}<br>"
+                        "Mean DHW: %{customdata[1]:.2f} °C-weeks | Bleaching: %{customdata[2]:.1f}%<extra></extra>"
+                    ),
+                )
+            )
+
+        ocean_labels = [
+            (-155, 16, "HAWAII"),
+            (-76, 13, "CARIBBEAN"),
+            (-96, -5, "GALÁPAGOS"),
+            (38, 26, "RED SEA"),
+            (74, -6, "INDIAN OCEAN"),
+            (126, -12, "CORAL TRIANGLE"),
+            (153, -24, "GBR"),
+        ]
+        fig_map.add_trace(
+            go.Scattergeo(
+                lon=[x[0] for x in ocean_labels],
+                lat=[x[1] for x in ocean_labels],
+                mode="text",
+                text=[x[2] for x in ocean_labels],
+                textfont=dict(size=9, color="rgba(184, 212, 240, 0.65)", family="Plus Jakarta Sans, sans-serif"),
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+
+        fig_map.update_geos(
+            projection_type="natural earth",
+            projection_scale=1.18,
+            center=dict(lat=2, lon=25),
+            showocean=True,
+            oceancolor="#092c59",
+            showland=True,
+            landcolor="#155096",
+            showcountries=False,
+            showlakes=False,
+            coastlinecolor="rgba(184, 212, 240, 0.42)",
+            coastlinewidth=0.75,
+            lataxis=dict(showgrid=False),
+            lonaxis=dict(showgrid=False),
+            showframe=False,
+            bgcolor="#092c59",
+        )
+        fig_map.update_layout(
+            **make_layout(
+                height=460,
+                margin=dict(l=8, r=8, t=48, b=8),
+                title=dict(
+                    text="Geographic Distribution of Restoration Zones",
+                    x=0.02,
+                    xanchor="left",
+                    y=0.96,
+                    font=dict(size=13.5),
+                ),
+                showlegend=False,
+            )
+        )
+        st.plotly_chart(fig_map, use_container_width=True, config={"displayModeBar": False})
+
+    refugia_df = agg[agg["Quadrant"] == "Thermal Refugia"].sort_values("mean_bleach")
+    critical_df = agg[agg["Quadrant"] == "Critical Priority"].sort_values("mean_bleach", ascending=False)
+
+    top_refugia = refugia_df.iloc[0] if not refugia_df.empty else agg.sort_values("mean_bleach").iloc[0]
+    top_critical = critical_df.iloc[0] if not critical_df.empty else agg.sort_values("mean_bleach", ascending=False).iloc[0]
+
     c7_1, c7_2, c7_3 = st.columns(3)
     c7_1.metric(
-        "Mean SST (High vs. None Bleaching)",
-        f"{sev_summary.loc['High', 'SST (°C)']:.2f} °C",
-        f"+{sev_summary.loc['High', 'SST (°C)'] - sev_summary.loc['None', 'SST (°C)']:.2f} °C",
-        delta_color="inverse",
+        "Top Thermal Refugium (Seed Bank)",
+        str(top_refugia[region_col]),
+        f"{top_refugia['mean_bleach']:.1f}% bleaching @ {top_refugia['mean_dhw']:.2f} DHW",
+        delta_color="off",
     )
     c7_2.metric(
-        "Mean Seawater pH (High vs. None Bleaching)",
-        f"{sev_summary.loc['High', 'pH Level']:.3f}",
-        f"{sev_summary.loc['High', 'pH Level'] - sev_summary.loc['None', 'pH Level']:+.3f}",
-        delta_color="normal",
+        "Highest-Risk Region",
+        str(top_critical[region_col]),
+        f"{top_critical['mean_bleach']:.1f}% bleaching @ {top_critical['mean_dhw']:.2f} DHW",
+        delta_color="inverse",
     )
-    r_sst = df_climate["Bleaching_Level_Num"].corr(df_climate["SST (°C)"])
-    r_ph = df_climate["Bleaching_Level_Num"].corr(df_climate["pH Level"])
     c7_3.metric(
-        "Bleaching Correlation (SST / pH)",
-        f"r = {r_sst:+.2f} (SST)",
-        f"r = {r_ph:+.2f} (pH)",
+        "Quadrant Thresholds (Median)",
+        f"{x_mid:.2f} DHW / {y_mid:.1f}%",
+        "Bubble size = survey count",
         delta_color="off",
     )
 
     takeaway_dropdown(
-        "Tracing **Bleaching Level** across **SST (°C)** and **Seawater pH** reveals a tight dual-stressor coupling: High bleaching clusters at elevated temperatures (**mean 30.86 °C**, *r* = +0.69) paired with **acidified seawater (mean pH 7.997**, *r* = -0.63). Limiting warming and local water acidification is essential for restoration projects to survive."
+        f"Combining the resilience quadrant with the global map pinpoints where each restoration strategy applies: **Thermal Refugia** (teal, led by **{top_refugia[region_col]}** at **{top_refugia['mean_bleach']:.1f}%** bleaching despite **{top_refugia['mean_dhw']:.2f} °C-weeks** of heat stress) act as natural **seed banks**, **Locally Vulnerable** reefs (yellow, such as the **Coral Triangle** and **Caribbean**) benefit most from curbing local runoff and overfishing, while **Critical Priority** zones (red, led by **{top_critical[region_col]}** at **{top_critical['mean_bleach']:.1f}%** bleaching) require urgent global emission cuts."
     )
 
 
@@ -2482,7 +2810,7 @@ def render_vis_07_anas(df_climate: pd.DataFrame | None):
 def render_reef_lab_08(df_global: pd.DataFrame | None):
     chapter_heading(
         "Interactive Simulation — Live Reef Explorer",
-        "Interactive Reef Animation: Food Web, Historical Replay & 5/10-Year Simulator",
+        "Interactive Reef Animation: Food Web, Historical Replay & Simulator",
     )
 
     tab_net, tab_hist, tab_sim = st.tabs(
@@ -2744,16 +3072,16 @@ def render_reef_lab_08(df_global: pd.DataFrame | None):
                 **make_layout(
                     height=315,
                     margin=dict(l=55, r=25, t=78, b=48),
-                    title=dict(text=f"{sim_duration}-Year Simulated Trajectory", y=0.95, font=dict(size=14)),
+                    title=dict(text=f"{sim_duration}-Year Conceptual Trajectory", y=0.95, font=dict(size=14)),
                     xaxis=dict(title="Simulated Year", dtick=1, **AXIS_STYLE),
                     yaxis=dict(title="Score / Percentage (%)", range=[0, 108], **AXIS_STYLE),
                     legend=dict(orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center"),
                 )
             )
-            st.plotly_chart(fig_sim, use_container_width=True)
+            st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     takeaway_dropdown(
-        "Coral reefs are interconnected ecological networks: as bleaching advances from **0% to 100%**, obligate coral dwellers vanish first around **25–45% bleaching**, followed by coral-feeding fish and apex predators. Long-term survival requires sufficient cooling intervals between El Niño heatwaves alongside alkaline, low-turbidity water."
+        "Coral reefs are interconnected ecological networks: **Historical Reef Replay** (Tab 2) tracks empirical global bleaching pulses from **1980–2020**, while the **Food Web** (Tab 1) and **5 & 10-Year Ocean Simulator** (Tab 3) model how thermal stress, acidification, turbidity, and low oxygen cascade from reef-building corals up to reef fish and apex predators."
     )
 
 
@@ -2768,9 +3096,14 @@ if "stage_step" not in st.session_state:
 n_surveys = f"{df_global['Percent_Bleaching'].notna().sum():,}" if df_global is not None else "0"
 n_countries = f"{df_global['Country_Name'].nunique()}" if df_global is not None else "0"
 n_climate = f"{len(df_climate):,}" if df_climate is not None else "0"
+n_clim_regions = (
+    f"{df_climate['Location'].nunique()}"
+    if df_climate is not None and "Location" in df_climate.columns
+    else "0"
+)
 
 st.markdown(
-    f"""
+    """
     <div class="topbar-wrap">
         <div>
             <h1>Coral Reef Bleaching</h1>
@@ -2788,7 +3121,7 @@ CHAPTERS = [
     ("Vis 4: Habitat & Food Web", lambda: render_vis_04_malvi_habitat(df_climate)),
     ("Vis 5: Species Richness", lambda: render_vis_05_claire(df_climate)),
     ("Vis 6: Human Protection", lambda: render_vis_06_sietske(df_global)),
-    ("Vis 7: Scenarios & Bleaching Level", lambda: render_vis_07_anas(df_climate)),
+    ("Vis 7: Restoration Outlook", lambda: render_vis_07_anas(df_global)),
     ("Live Reef Animation & Simulator", lambda: render_reef_lab_08(df_global)),
 ]
 
@@ -2834,9 +3167,10 @@ CHAPTERS[curr_idx][1]()
 
 with st.expander("Data Provenance, Methodology & Limitations"):
     st.markdown(
-        """
-- **Primary Empirical Dataset (`global_bleaching_environmental.csv`):** Biological and Chemical Oceanography Data Management Office (BCO-DMO) global coral bleaching and environmental database (1980–2020, $34,515$ valid bleaching observations across $91$ countries), paired with NOAA Coral Reef Watch satellite thermal metrics (`SSTA`, `SSTA_DHW`).
-- **Secondary Climate & Biodiversity Dataset (`realistic_ocean_climate_dataset.csv`):** Multi-region ocean climate benchmark (2015–2023, $500$ observations across $7$ coral reef regions) linking Sea Surface Temperature (`SST`), `pH Level`, `Bleaching Severity`, and `Species Observed`.
-- **Methodological Limitations & Sampling Bias:** Early survey coverage prior to 1998 had smaller annual sample sizes, which can inflate single-year mean bleaching percentages. All annual aggregates in Visualization 3 filter out sparse years with fewer than 15 surveys so year-to-year comparisons remain reliable.
+        f"""
+- **Primary Empirical Dataset (`global_bleaching_environmental.csv`):** Biological and Chemical Oceanography Data Management Office (BCO-DMO) global coral bleaching and environmental database (1980–2020, **{n_surveys}** valid bleaching observations across **{n_countries}** countries), paired with NOAA Coral Reef Watch satellite thermal metrics (`SSTA`, `SSTA_DHW`). Used in **Visualizations 1, 2, 3, 6, 7**, and **Historical Reef Replay (Page 8)**.
+- **Secondary Ocean Climate Benchmark Dataset (`realistic_ocean_climate_dataset.csv`):** Synthetic multi-region ocean climate dataset (2015–2023, **{n_climate}** observations across **{n_clim_regions}** coral reef provinces) modeling interactions between Sea Surface Temperature (`SST`), `pH Level`, `Bleaching Severity`, and `Species Observed`. Used in **Visualizations 4 & 5**.
+- **Interactive Conceptual Models (Page 4 & Page 8):** The 0–100% Caribbean trophic cascade network and the 5/10-year multi-stressor simulator use parameterized ecological rules for educational scenario exploration rather than empirical time-series forecasts.
+- **Sampling & Temporal Scope Notes:** Annual trend charts in **Visualizations 2 & 3** begin in **1994** (and exclude any year with `< 15` surveys) because pre-1994 records have sparse annual sample sizes that can skew single-year averages.
         """
     )
